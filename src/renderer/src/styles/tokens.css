@@ -1,0 +1,525 @@
+/* LanifShell design tokens
+   The LanifShell theme is the default: a colour, type and radius override on
+   [data-theme="lanifshell"], at the end of this file, with a light variant on
+   [data-theme="lanifshell-light"] after it. Dark and light are the
+   classic themes and stay selectable. Dark is the :root baseline every theme
+   inherits from; light is a full colour override on [data-theme="light"]. */
+
+/* Bundled rather than named. The classic themes name Inter and JetBrains Mono
+   and ship neither, so most machines render the system fallback and the app
+   looks different on each OS. Both faces are variable and OFL-licensed; the
+   licence travels beside them in assets/fonts/OFL.txt. */
+@font-face {
+  font-family: 'Geist';
+  src: url('../assets/fonts/Geist-Variable.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Geist Mono';
+  src: url('../assets/fonts/GeistMono-Variable.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root,
+:root[data-theme='dark'] {
+  color-scheme: dark;
+
+  /* Background hierarchy — subtle depth, never pure black */
+  --bg-app: #0d1017;
+  --bg-sidebar: #12161f;
+  --bg-panel: #161b26;
+  --bg-card: #1b2130;
+  --bg-elevated: #1f2635;
+  --bg-input: #1a2130;
+  --bg-terminal: #0b0e14;
+  --bg-hover: #212a3a;
+  /* The brand mark's gradient end and its ink. Hardcoded here rather than in
+     global.css so the light theme can restate them -- which is the whole
+     reason they are tokens and not hexes in a rule. */
+  --brand-grad-end: #1a8fbf;
+  /* Text on a filled --danger, and the knob on a switch. Both were literal
+     #fff: correct on the dark theme by construction and on the light one only
+     by luck, which is not the same as being chosen. */
+  --danger-ink: #ffffff;
+  --switch-knob: #ffffff;
+  --brand-ink: #04141a;
+  /* The log viewer's row hover. A white overlay reads as nothing on a white
+     ground, so each theme names its own. */
+  --row-hover-veil: rgba(255, 255, 255, 0.03);
+  --bg-active: #263149;
+  --bg-scrim: rgba(6, 9, 14, 0.62);
+
+  /* Borders */
+  --border: #262d3d;
+  --border-strong: #333c50;
+  --border-subtle: #1e2431;
+
+  /* Text */
+  --text: #e6edf3;
+  --text-muted: #9aa4b2;
+  /* Was #6b7484, which measured 3.41:1 on --bg-card — below the 4.5:1 minimum
+     for normal text. That matters more here than the number suggests: this is
+     the colour of "not collected yet" / "not identified" / NULL, which is the
+     MAJORITY of the visible cells on the inventory, drift and posture tables.
+     The least legible text on screen was the most common text on screen, and
+     it is not decoration — "we have no data" is the finding. 4.5:1 is now met
+     against every surface in this theme, --bg-card included. */
+  --text-faint: #8f97a6;
+  --text-inverse: #0d1017;
+
+  /* Brand — LanifShell cyan/teal.
+     Two roles, two tokens, and they are not interchangeable:
+       --accent      a FILL, and whatever sits on it is --accent-text
+       --accent-ink  the accent used AS TEXT, on one of the --bg-* surfaces
+     One value can satisfy both only by accident. In this theme it does
+     (9.30:1 as a fill under --accent-text, 7.36:1 as text on the lightest
+     surface), so --accent-ink repeats it. In the light theme it cannot, which
+     is where the distinction earns itself — see below. Keeping both tokens in
+     both themes means a future change to the brand colour cannot silently
+     break one role while the other still looks right. */
+  --accent: #22c7d6;
+  --accent-ink: #22c7d6;
+  --accent-hover: #45d6e2;
+  --accent-press: #17aab8;
+  --accent-soft: rgba(34, 199, 214, 0.14);
+  --accent-border: rgba(34, 199, 214, 0.45);
+  --accent-text: #0b1013;
+
+  /* Status */
+  --ok: #3fb950;
+  --ok-soft: rgba(63, 185, 80, 0.15);
+  --warn: #d29922;
+  --warn-soft: rgba(210, 153, 34, 0.15);
+  --danger: #f85149;
+  --danger-soft: rgba(248, 81, 73, 0.15);
+  --info: #58a6ff;
+  --info-soft: rgba(88, 166, 255, 0.15);
+
+  /* Database engine identity, used as a coloured label BESIDE the engine name
+     and, in the tab header, as the colour OF it. That second use makes these
+     text colours, not decoration, so they carry the same 4.5:1 obligation as
+     anything else — which the dark values already met and the light theme had
+     no values for at all. Hard-coding one set in the component meant the dark
+     palette rendered on a white ground at 2.19:1 to 2.92:1. */
+  --db-postgres: #58a6ff;
+  --db-mysql: #e3873c;
+  --db-mssql: #f85149;
+  --db-mongodb: #3fb950;
+  --db-redis: #db61a2;
+  --db-clickhouse: #e3b341;
+
+  /* Host identity in the log stream.
+     Deliberately NOT drawn from the semantic ramp. The stream used to colour
+     one host with --accent and the next with a hardcoded #d98d4b, which is
+     amber — so an ordinary log line from the second host read as a warning,
+     and a colour-blind reader could not separate the two hosts at all. Amber
+     already means alert severity, a real security finding, an action owed and
+     an absent reading; it does not also get to mean "second host".
+     Six hues spaced round the wheel, avoiding the semantic teal, amber, red
+     and green, each tuned to clear 4.5:1 on every surface in its theme. The
+     hostname itself stays the primary carrier — colour is the shortcut, never
+     the only signal. */
+  --host-blue: #5c96d0;
+  --host-violet: #b877d8;
+  --host-pink: #d570a2;
+  --host-jade: #30a47d;
+  --host-rust: #cd7d54;
+  --host-olive: #96962b;
+
+  /* HTTP method badges. Their own hues rather than the state ramp, so a DELETE
+     never reads as an error and a GET never as success. Each clears 4.5:1 on
+     --bg-sidebar and --bg-panel; the method text is always shown with it. */
+  --method-get: #3fb950;
+  --method-post: #d9a441;
+  --method-put: #5c96d0;
+  --method-patch: #b877d8;
+  --method-delete: #f0706a;
+  --method-other: #98a2b3;
+
+  /* Workspace accent colors */
+  --ws-green: #3fb950;
+  --ws-purple: #a371f7;
+  --ws-blue: #58a6ff;
+  --ws-orange: #e3873c;
+  --ws-red: #f85149;
+  --ws-cyan: #22c7d6;
+  --ws-pink: #db61a2;
+
+  /* Typography. The CJK families are there because neither bundled UI face has
+     a single Chinese glyph; named ahead of system-ui so Windows picks a
+     Simplified face rather than a Japanese one for the same code points. */
+  --font-ui: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
+    'PingFang SC', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', 'SF Mono', 'Cascadia Code', 'Menlo', Consolas, monospace;
+  /* Five sizes, five roles, and no step you cannot name.
+     A count of what shipped before this: 22, 20, 18, 17, 16, 15, 14, 13, 12.5,
+     12, 11, 10.5. Twelve steps, and the two doing most of the work — 13 and 12
+     — are one pixel apart, which at 13px is a 7% difference nobody resolves in
+     a glance. A step the eye cannot see is not hierarchy, it is noise with a
+     maintenance cost: every author picking between 12 and 13 was making a
+     decision that could not be read back off the screen.
+     So the 12px step is merged into 13 and the 21/22px step into 20. Where two
+     sizes have to be distinguished and are not, the answer is weight, colour
+     or caps — all three of which survive a 90% zoom and a bad monitor.
+     The six --fs-* names are kept and re-pointed rather than deleted: they are
+     spelled ~70 times across this stylesheet, and a rename would be a churn
+     diff hiding a real change. --fs-sm now resolves to the same 13px as
+     --fs-md, deliberately: that IS the merge, and it lands everywhere at once
+     instead of one component at a time. */
+  --fs-xs: 11px;
+  --fs-sm: 13px;
+  --fs-md: 13px;
+  --fs-lg: 14px;
+  --fs-xl: 16px;
+  --fs-2xl: 20px;
+
+  /* The roles, named by the job. A rule that wants "the size a panel heading
+     is" should say so, so that moving panel headings later does not require
+     knowing which numeric step they happened to land on. */
+  --fs-display: var(--fs-2xl);
+  --fw-display: 600;
+  --fs-title: var(--fs-xl);
+  --fw-title: 600;
+  --fs-subtitle: var(--fs-lg);
+  --fw-subtitle: 500;
+  --fs-body: var(--fs-md);
+  --fw-body: 400;
+  --fs-caption: var(--fs-xs);
+  --fw-caption: 500;
+  --tracking-caption: 0.06em;
+
+  /* The floor for a string a person retypes into another window.
+     Hostnames rendered at 10.5px mono and IPs at 11px — the two strings on the
+     entire screen most likely to be transcribed by hand into a terminal, set
+     smaller than the prose around them. Mono at 10.5px on a dark ground in a
+     30px row is where `rn` becomes `m` and `1` becomes `l`, and the cost of
+     getting it wrong is a command run against the wrong machine.
+     11px survives only for tracked all-caps labels, which are recognised by
+     shape rather than read letter by letter. Anything a person copies —
+     hostname, address, port, id, fingerprint, digest — floors here. */
+  --fs-identifier: 12px;
+
+  /* Spacing scale (4px base) */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+  --sp-8: 32px;
+
+  /* Radius — restrained, desktop-app feel */
+  --r-sm: 4px;
+  --r-md: 6px;
+  --r-lg: 8px;
+  --r-pill: 999px;
+
+  /* Shadows — subtle depth, not heavy */
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-md: 0 6px 20px rgba(0, 0, 0, 0.35);
+  --shadow-lg: 0 18px 50px rgba(0, 0, 0, 0.5);
+
+  /* Chrome */
+  --titlebar-h: 40px;
+  /* Wide enough for a word under each icon. It was 52px when the rail was
+     icons and tooltips only; a tooltip is not a label, because it costs a hover
+     and cannot be read while deciding where to go.
+     Measured, not guessed. "Connections" is the widest label at 73px, inside 78
+     usable pixels once the button's padding is taken off. The five pixels of
+     slack are deliberate: this was set twice from a measurement with none to
+     spare, and the system font stack is not the same width on Windows and Linux
+     as on the machine it was measured on. A label that does not fit ellipsises,
+     which is a worse outcome than four pixels of column. */
+  --activitybar-w: 96px;
+  --statusbar-h: 24px;
+
+  /* Layers. Every z-index in the renderer is one of these, so the order of
+     things that can cover each other is readable in one place instead of being
+     reconstructed from a grep. The numbers are the ones each rule already had,
+     except five, each moved on purpose:
+       - the AI approval dialog, 100 -> --z-approval (it shared `.scrim`);
+       - the SSH agent signing prompt, 9000 -> --z-approval, beside it;
+       - toasts, 300 -> above the approvals (see below);
+       - the revocation screen, 10000 -> above the toasts, still the top;
+       - feature tips, 880 -> under the dialogs, see --z-tip.
+
+     The in-pane layers only compete inside their own stacking context — a
+     resizer at 5 never meets a toast — but they are named here too, so that a
+     new rule picks a layer rather than a number.
+
+     Approvals are the top, and on purpose. An approval has a fuse on it: an
+     agent is blocked until it is answered and is refused when the fuse runs
+     out. The dialog used to share `.scrim`'s 100 with every other dialog, so
+     the command palette, a toast, the walkthrough or a later dialog could sit
+     over it while it burned down unseen. Nothing a person could be looking at
+     is worth more than the question that is timing out behind it.
+
+     Toasts go ABOVE the approvals, because some of what they say is about the
+     approval on screen: the kill switch reports that it failed to stop AI
+     access only as a toast, and a fuse that runs out says so as a toast while
+     the next queued dialog opens. Under the scrim, both were said to nobody.
+     Above, but never ON: floated in their corner they covered the dialog's
+     buttons, so while an approval is up the stack is moved into the dialog's
+     own layout, above it (`ToastSlot`, `.toasts.in-slot`), and this layer only
+     matters for the frames in between. Beside the walkthrough and tip cards,
+     which share their corner, toasts move left of the card (`.toasts`). */
+  --z-raised: 1;
+  --z-pane-overlay: 4;
+  --z-resizer: 5;
+  --z-sticky: 6;
+  --z-sticky-nav: 7;
+  --z-pane-control: 15;
+  --z-popover: 20;
+  --z-dropdown: 40;
+  /* Feature tips: a note beside a view, never in front of anything the user
+     opened. At 880 a tip drew over the command palette's scrim and every
+     dialog; it belongs under all of them. */
+  --z-tip: 90;
+  /* Dialogs. `Modal` stacks open dialogs on top of this one step at a time;
+     `--z-menu` is the headroom above them. */
+  --z-modal: 100;
+  --z-menu: 150;
+  --z-palette: 200;
+  --z-onboarding: 900;
+  /* A decision that owns the window: the sync conflict chooser. */
+  --z-blocking: 9000;
+  --z-approval: 10000;
+  --z-toast: 10100;
+  /* The revocation screen replaces the app rather than covering it, so nothing
+     else is mounted beside it. It stays the top all the same: it is meant to be
+     above everything, the window chrome included, and a layer order that needs
+     "nothing else is mounted" to be true is one refactor from being wrong. */
+  --z-revoked: 10200;
+}
+
+/* Also the base of the LanifShell Light theme, which restates only what differs
+   from it -- so the database, host, method and status hues below, each
+   darkened to clear 4.5:1 on a light ground, are shared rather than copied. */
+:root[data-theme='light'],
+:root[data-theme='lanifshell-light'] {
+  color-scheme: light;
+
+  --bg-app: #f4f6fa;
+  --bg-sidebar: #eceff4;
+  --bg-panel: #f7f9fc;
+  --bg-card: #ffffff;
+  --bg-elevated: #ffffff;
+  --bg-input: #ffffff;
+  --bg-terminal: #f7f9fc;
+  --bg-hover: #e6eaf1;
+  --brand-grad-end: #0d6f94;
+  --danger-ink: #ffffff;
+  --switch-knob: #ffffff;
+  --brand-ink: #f3f8fa;
+  --row-hover-veil: rgba(13, 17, 23, 0.045);
+  --bg-active: #dbe6f6;
+  --bg-scrim: rgba(30, 41, 59, 0.28);
+
+  --border: #d6dced;
+  --border-strong: #c2cadd;
+  --border-subtle: #e4e8f0;
+
+  --text: #1c2333;
+  --text-muted: #55617a;
+  /* Was #8a93a6 — 3.09:1 on white. Same story as the dark theme's faint, and
+     worse, because the light theme's surfaces sit within 4% luminance of one
+     another so there is nothing else holding those cells together. */
+  --text-faint: #5c6577;
+  --text-inverse: #ffffff;
+
+  /* The light theme's accent was #0e9aa8, and it was the only WCAG AA failure
+     found across the whole product: 3.38:1 carrying a white label, and 3.13:1
+     used as body text. It sits on the primary control of every panel, so the
+     single most important thing on each screen was the hardest to read — in a
+     bright room, which is when a person picks the light theme.
+     Both roles now clear 4.5:1 against every surface in this theme, and the
+     hover/press pair goes DARKER rather than lighter: on a light ground,
+     lightening a fill reduces its contrast with the white label on top of it,
+     which is what --accent-hover: #12aebe used to do (3.86:1). */
+  --accent: #157c86;
+  --accent-ink: #0f6570;
+  --accent-hover: #11666f;
+  --accent-press: #0d525a;
+  --accent-soft: rgba(21, 124, 134, 0.12);
+  --accent-border: rgba(21, 124, 134, 0.45);
+  --accent-text: #ffffff;
+
+  --ok: #1a7f37;
+  --ok-soft: rgba(26, 127, 55, 0.12);
+  --warn: #9a6700;
+  --warn-soft: rgba(154, 103, 0, 0.12);
+  --danger: #cf222e;
+  --danger-soft: rgba(207, 34, 46, 0.12);
+  --info: #0969da;
+  --info-soft: rgba(9, 105, 218, 0.12);
+
+  /* Same hue, darkened until each clears 4.5:1 on every light surface. */
+  --db-postgres: #0066db;
+  --db-mysql: #a45718;
+  --db-mssql: #d61208;
+  --db-mongodb: #2a7a35;
+  --db-redis: #c22c7c;
+  --db-clickhouse: #7a5c00;
+
+  /* Same hues, darkened for a light ground. */
+  --host-blue: #2b6bab;
+  --host-violet: #9a36cd;
+  --host-pink: #bb2f75;
+  --host-jade: #1e7659;
+  --host-rust: #a35129;
+  --host-olive: #6b6b1b;
+
+  /* Same roles, darkened for a light ground. */
+  --method-get: #1a7431;
+  --method-post: #8a5a00;
+  --method-put: #2b6bab;
+  --method-patch: #8a3bbd;
+  --method-delete: #c0262d;
+  --method-other: #566070;
+
+  --shadow-sm: 0 1px 2px rgba(30, 41, 59, 0.1);
+  --shadow-md: 0 8px 24px rgba(30, 41, 59, 0.12);
+  --shadow-lg: 0 20px 50px rgba(30, 41, 59, 0.18);
+}
+
+/* The LanifShell theme. Warm near-black, one lime accent, heavier display type
+   and rounder cards. Only what differs from the :root baseline is restated:
+   the status, database, host and HTTP-method hues are inherited from dark,
+   and every one of them clears 4.5:1 here too, because these surfaces are
+   darker than dark's (read through the same inheritance). */
+:root[data-theme='lanifshell'] {
+  color-scheme: dark;
+
+  --bg-app: #0b0c09;
+  --bg-sidebar: #0e0f0b;
+  --bg-panel: #111210;
+  --bg-card: #151612;
+  --bg-elevated: #1a1b16;
+  --bg-input: #0f100c;
+  --bg-terminal: #0b0c09;
+  --bg-hover: #1d1e18;
+  --bg-active: #24261e;
+  --bg-scrim: rgba(5, 6, 4, 0.66);
+  --row-hover-veil: rgba(242, 243, 236, 0.03);
+  --brand-grad-end: #8fbf1f;
+  --brand-ink: #0b0c09;
+
+  --border: #272921;
+  --border-strong: #35382c;
+  --border-subtle: #1c1d17;
+
+  --text: #f2f3ec;
+  --text-muted: #a3a597;
+  --text-faint: #8b8d80;
+  --text-inverse: #0b0c09;
+
+  /* Lime is bright enough to serve both roles, as dark's teal does: 15.07:1
+     as a fill under --accent-text, 13.31:1 as text on the lightest surface.
+     Hover lightens and press darkens, as in dark. */
+  --accent: #c5f23a;
+  --accent-ink: #c5f23a;
+  --accent-hover: #d3fb57;
+  --accent-press: #b2dd26;
+  --accent-soft: rgba(197, 242, 58, 0.12);
+  --accent-border: rgba(197, 242, 58, 0.4);
+  --accent-text: #0b0c09;
+
+  /* The workspace colour every workspace starts with. It is stored by name as
+     'cyan' because it was the classic brand teal, so it is the BRAND slot in
+     practice: here it takes the brand's lime, or the default workspace's dot
+     in the title bar, switcher and status bar is the one teal left. */
+  --ws-cyan: #c5f23a;
+
+  --font-ui: 'Geist', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
+    'PingFang SC', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif;
+  --font-mono: 'Geist Mono', 'SF Mono', 'Cascadia Code', 'Menlo', Consolas, monospace;
+  --fw-display: 700;
+  --fw-title: 650;
+  --tracking-caption: 0.12em;
+
+  --r-md: 8px;
+  --r-lg: 12px;
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-md: 0 6px 20px rgba(0, 0, 0, 0.45);
+  --shadow-lg: 0 18px 50px rgba(0, 0, 0, 0.6);
+}
+
+/* LanifShell Light. The same language on a warm off-white ground, built on the
+   classic light block (see its selector) rather than on dark. Lime is kept as
+   the FILL of every primary control -- 13.99:1 under --accent-text -- but it
+   is 1.4:1 as text on white, so --accent-ink is a dark olive of the same hue,
+   5.41:1 on the lightest surface. Hover and press go darker, as in light. */
+:root[data-theme='lanifshell-light'] {
+  --bg-app: #f7f7f2;
+  --bg-sidebar: #eeefe6;
+  --bg-panel: #fbfbf8;
+  --bg-card: #ffffff;
+  --bg-elevated: #ffffff;
+  --bg-input: #ffffff;
+  --bg-terminal: #fbfbf8;
+  --bg-hover: #e9eadf;
+  --bg-active: #e0e2d2;
+  --bg-scrim: rgba(21, 22, 15, 0.3);
+  --row-hover-veil: rgba(21, 22, 15, 0.045);
+  --brand-grad-end: #8fbf1f;
+  --brand-ink: #15160f;
+
+  --border: #e2e3d8;
+  --border-strong: #cfd1c2;
+  --border-subtle: #ebece3;
+
+  --text: #15160f;
+  --text-muted: #595b4f;
+  --text-faint: #66685b;
+  --text-inverse: #ffffff;
+
+  --accent: #c5f23a;
+  --accent-ink: #4a6a00;
+  --accent-hover: #b6e22a;
+  --accent-press: #a5cf1f;
+  --accent-soft: rgba(197, 242, 58, 0.28);
+  --accent-border: rgba(74, 106, 0, 0.35);
+  --accent-text: #15160f;
+
+  /* The brand slot, as in LanifShell dark: lime is a fill here, not text. */
+  --ws-cyan: #8fbf1f;
+
+  /* GitHub's dark ANSI set is the fallback in themeFromCss, and its white
+     (#e6edf3) and yellow are unreadable on this ground. Same hues, each
+     darkened to clear 5:1 on --bg-terminal; the whites become greys. */
+  --ansi-black: #15160f;
+  --ansi-red: #b3261e;
+  --ansi-green: #2a7a35;
+  --ansi-yellow: #8a5a00;
+  --ansi-blue: #2b6bab;
+  --ansi-magenta: #8a3bbd;
+  --ansi-cyan: #0f6f7c;
+  --ansi-white: #595b4f;
+  --ansi-bright-black: #66685b;
+  --ansi-bright-red: #d0231a;
+  --ansi-bright-green: #1f6b2a;
+  --ansi-bright-yellow: #7a4f00;
+  --ansi-bright-blue: #0059c2;
+  --ansi-bright-magenta: #9a36cd;
+  --ansi-bright-cyan: #0b5f6b;
+  --ansi-bright-white: #3d3f35;
+
+  --font-ui: 'Geist', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
+    'PingFang SC', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif;
+  --font-mono: 'Geist Mono', 'SF Mono', 'Cascadia Code', 'Menlo', Consolas, monospace;
+  --fw-display: 700;
+  --fw-title: 650;
+  --tracking-caption: 0.12em;
+
+  --r-md: 8px;
+  --r-lg: 12px;
+
+  --shadow-sm: 0 1px 2px rgba(21, 22, 15, 0.06);
+  --shadow-md: 0 8px 24px rgba(21, 22, 15, 0.08);
+  --shadow-lg: 0 20px 50px rgba(21, 22, 15, 0.14);
+}

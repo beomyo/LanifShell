@@ -37,18 +37,18 @@
     "macos",
     "linux"
   ],
-  "homepage": "https://github.com/LanifShell/LanifShell#readme",
+  "homepage": "https://github.com/beomyo/LanifShell#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/LanifShell/LanifShell.git"
+    "url": "git+https://github.com/beomyo/LanifShell.git"
   },
   "bugs": {
-    "url": "https://github.com/LanifShell/LanifShell/issues"
+    "url": "https://github.com/beomyo/LanifShell/issues"
   },
   "author": {
     "name": "LanifShell contributors",
     "email": "support@lanifshell.dev",
-    "url": "https://github.com/LanifShell"
+    "url": "https://github.com/beomyo"
   },
   "license": "MIT",
   "main": "./out/main/index.js",

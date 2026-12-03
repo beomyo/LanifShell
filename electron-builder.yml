@@ -11,7 +11,7 @@ npmRebuild: false
 
 publish:
   provider: github
-  owner: LanifShell
+  owner: beomyo
   repo: LanifShell
 
 directories:

@@ -11,7 +11,7 @@ import { getUpdatePrefs, setUpdatePrefs } from './updatePrefs'
 // all electron-updater needs to know where to check — nothing to configure
 // here beyond the event wiring below.
 
-const RELEASES_URL = 'https://github.com/LanifShell/LanifShell/releases/latest'
+const RELEASES_URL = 'https://github.com/beomyo/LanifShell/releases/latest'
 
 // Windows (NSIS), Linux (AppImage) and now macOS can self-replace with
 // electron-updater's default flow. One build cannot.

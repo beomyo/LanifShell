@@ -9,7 +9,6 @@ import { loadData } from './store'
 import type { SshAuth, SshHop } from '../../shared/ssh'
 import type { DbKind } from '../../shared/db'
 import type { TunnelKind } from '../../shared/tunnel'
-import type { VpnKind, VpnMode } from '../../shared/vpn'
 import type { CicdProvider } from '../../shared/cicd'
 import type { RdpSettings } from '../../shared/rdp'
 import { isValidCloudTarget, type CloudTarget } from '../../shared/cloud'
@@ -40,19 +39,13 @@ export interface CachedServer {
   rev?: number
   os: string
   route: CachedHop[]
-  // Reached through this VPN profile when set, which is why the VPN has to be
-  // up before the server is dialled and why stopping that VPN has to say what
-  // it would cut. Main-internal wiring only: never put this in an MCP tool
-  // response, for the same reason CachedVpn omits endpoints — the bridge may
-  // say a profile exists, not where anything points.
-  vpnProfileId: string | null
   /**
    * Present when this server also speaks RDP. Absent means it does not.
    *
    * Cached for the same reason the rest of this record is: `rdpMintTicket`
    * resolves the destination and the account from the saved record rather than
    * from whatever the renderer passed, and it cannot do that if main has to
-   * ask the renderer what the record says. Main-internal like `vpnProfileId`:
+   * ask the renderer what the record says. Main-internal like `sshServerId`:
    * no MCP tool returns it, and none should — there is no RDP tool, because a
    * remote desktop is not something an agent drives.
    */
@@ -98,8 +91,6 @@ export interface CachedDatabase {
   sshServerId: string | null
   // A Docker container named in place of an address. See shared/dockerDb.ts.
   container: string | null
-  // As on CachedServer: main-internal, and never returned to an agent.
-  vpnProfileId: string | null
 }
 
 export interface CachedTunnel {
@@ -112,30 +103,8 @@ export interface CachedTunnel {
   target: string
 }
 
-// Deliberately narrower than VpnProfile. The MCP bridge is allowed to say a
-// profile exists, what engine carries it and how many things it exposes; it is
-// never allowed to say WHERE it points. So the endpoint, the peer keys, the
-// vault refs and the listener bind addresses are not parsed into this shape at
-// all, rather than parsed and then remembered not to print — a field that does
-// not exist cannot leak into a tool response by someone adding one more line to
-// a template string.
-export interface CachedVpn {
-  id: string
-  workspaceId: string
-  name: string
-  kind: VpnKind
-  // OpenVPN and frp have no userspace mode, so the field is synthesised as
-  // 'system' for them rather than left optional at every call site.
-  mode: VpnMode
-  // Userspace WireGuard only; how many local listeners the profile defines.
-  listenerCount: number
-  // frp only; how many proxies the profile would publish.
-  proxyCount: number
-  autoStart: boolean
-}
-
-// A CI/CD connection as the bridge is allowed to see it, and CachedVpn's rule
-// applied to a second subject: the bridge may know that a connection exists,
+// A CI/CD connection as the bridge is allowed to see it: the bridge may know
+// that a connection exists,
 // what it is called and which provider answers it. It may NOT know the base
 // URL or the vault reference, so neither is parsed into this shape at all
 // rather than parsed and then remembered not to print. The tools address a
@@ -166,7 +135,6 @@ interface DataShape {
   servers?: unknown
   databases?: unknown
   tunnels?: unknown
-  vpns?: unknown
   cicdConnections?: unknown
 }
 
@@ -246,7 +214,6 @@ function parseServers(raw: unknown): CachedServer[] {
         ...(typeof s.rev === 'number' ? { rev: s.rev } : {}),
         os: asString(s.os, 'Linux'),
         route: parseRoute(s.route),
-        vpnProfileId: typeof s.vpnProfileId === 'string' ? s.vpnProfileId : null,
         ...(rdp ? { rdp } : {}),
         ...(isValidCloudTarget(s.cloud) ? { cloud: s.cloud } : {})
       }
@@ -308,36 +275,8 @@ function parseDatabases(raw: unknown): CachedDatabase[] {
       uri: d.uri === true,
       sshServerId: typeof d.sshServerId === 'string' ? d.sshServerId : null,
       container: typeof d.container === 'string' && d.container !== '' ? d.container : null,
-      vpnProfileId: typeof d.vpnProfileId === 'string' ? d.vpnProfileId : null,
       ...(typeof d.rev === 'number' ? { rev: d.rev } : {})
     }))
-}
-
-function isVpnKind(v: unknown): v is VpnKind {
-  return v === 'wireguard' || v === 'openvpn' || v === 'frp'
-}
-
-function parseVpns(raw: unknown): CachedVpn[] {
-  if (!Array.isArray(raw)) return []
-  return raw
-    .filter(isRecord)
-    .filter((v) => typeof v.id === 'string' && typeof v.workspaceId === 'string')
-    .map((v) => {
-      const spec = isRecord(v.spec) ? v.spec : {}
-      const kind = isVpnKind(spec.kind) ? spec.kind : 'wireguard'
-      return {
-        id: v.id as string,
-        workspaceId: v.workspaceId as string,
-        name: asString(v.name, v.id as string),
-        kind,
-        // Only WireGuard carries a mode; the other two always touch the real
-        // network, so reporting anything but 'system' for them would be wrong.
-        mode: kind === 'wireguard' && spec.mode === 'userspace' ? 'userspace' : 'system',
-        listenerCount: Array.isArray(spec.listeners) ? spec.listeners.length : 0,
-        proxyCount: Array.isArray(spec.proxies) ? spec.proxies.length : 0,
-        autoStart: v.autoStart === true
-      }
-    })
 }
 
 function isCicdProvider(v: unknown): v is CicdProvider {
@@ -411,7 +350,6 @@ let folders: CachedFolder[] = []
 let servers: CachedServer[] = []
 let databases: CachedDatabase[] = []
 let tunnels: CachedTunnel[] = []
-let vpns: CachedVpn[] = []
 let cicdConnections: CachedCicdConnection[] = []
 
 export function refreshMcpDataCache(data?: unknown): void {
@@ -421,7 +359,6 @@ export function refreshMcpDataCache(data?: unknown): void {
   servers = parseServers(raw?.servers)
   databases = parseDatabases(raw?.databases)
   tunnels = parseTunnels(raw?.tunnels)
-  vpns = parseVpns(raw?.vpns)
   cicdConnections = parseCicdConnections(raw?.cicdConnections)
 }
 
@@ -445,16 +382,6 @@ export function listCachedTunnels(workspaceId?: string | string[]): CachedTunnel
 
 export function getCachedTunnel(id: string): CachedTunnel | null {
   return tunnels.find((t) => t.id === id) ?? null
-}
-
-export function listCachedVpns(workspaceId?: string | string[]): CachedVpn[] {
-  if (!workspaceId) return vpns
-  const ids = Array.isArray(workspaceId) ? workspaceId : [workspaceId]
-  return vpns.filter((v) => ids.includes(v.workspaceId))
-}
-
-export function getCachedVpn(id: string): CachedVpn | null {
-  return vpns.find((v) => v.id === id) ?? null
 }
 
 // Same scoping rule as everything else here: a session sees only what is

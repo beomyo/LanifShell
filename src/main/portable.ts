@@ -106,7 +106,7 @@ export function ensureUserDataDir(dirArg?: string): void {
 
     // `mode` applies only when the directory is created, and the umask masks
     // it even then — so the fchmod below is what actually holds an existing
-    // directory at 0700. Same pair, and the same reason, as vpn/runDir.ts.
+    // directory at 0700.
     mkdirSync(dir, { recursive: true, mode: 0o700 })
 
     // Windows has no POSIX modes worth the name: chmod there sets the

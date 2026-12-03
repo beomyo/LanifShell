@@ -122,9 +122,6 @@ const REPEAT: Record<NumericAlertKind, number> = {
   // is "you will hear about this every morning until it is fixed", and
   // escalation covers the fortnight where a day is too long to wait.
   'cert-expiry': 24 * 60 * 60 * 1000,
-  // Same daily cadence: a certificate's remaining days change once a day, and
-  // a profile's certificate is no different from a server's.
-  'vpn-cert-expiry': 24 * 60 * 60 * 1000,
   // The WINDOW, not a cadence chosen for itself. The number is counted over
   // sixty minutes on an hourly sweep, so it cannot change faster than that:
   // anything quicker would re-announce the same measurement in different words.
@@ -182,7 +179,6 @@ export const DWELL_MS: Record<NumericAlertKind, number> = {
   disk: 0,
   inode: 0,
   'cert-expiry': 0,
-  'vpn-cert-expiry': 0,
   'error-rate': 0
 }
 
@@ -216,7 +212,6 @@ const RECOVER_MARGIN: Record<NumericAlertKind, number> = {
   // certificate cannot sit exactly on thirty and earn a fresh raise every
   // sweep, which is the only way this kind could oscillate at all.
   'cert-expiry': 5,
-  'vpn-cert-expiry': 5,
   // ONE a minute, for the reason load is 0.5 rather than 5: five is five
   // PERCENT for the things measured in percent, and here it is five errors a
   // minute — which against the default threshold of five puts the recovery line
@@ -239,7 +234,6 @@ const ESCALATE_BY: Record<NumericAlertKind, number> = {
   // monotone movement towards an outage, and it is the one shape a flap never
   // has, so each of those steps speaks even under a damp or a snooze.
   'cert-expiry': 7,
-  'vpn-cert-expiry': 7,
   // Five more a minute than the figure last announced, which over the hour the
   // number is counted across is three hundred additional lines — a change big
   // enough to be a different event rather than the same one drifting.
@@ -272,7 +266,6 @@ const MIN_GAP: Record<NumericAlertKind, number> = {
   // itself, and a certificate cannot flap in a sample — the probe behind it
   // runs hourly and the number moves by one a day.
   'cert-expiry': 0,
-  'vpn-cert-expiry': 0,
   // A FULL WINDOW, and this one is not zero. Disk and certificates sit at zero
   // because their bypasses are the feature for conditions that cannot flap; an
   // error rate flaps by nature — a burst then quiet is the normal shape of a
@@ -312,9 +305,6 @@ const LOWER_IS_WORSE: Record<NumericAlertKind, boolean> = {
   inode: false,
   load: false,
   'cert-expiry': true,
-  // Inverted, like its sibling: the number is days REMAINING, so smaller is
-  // worse and the arithmetic runs the other way.
-  'vpn-cert-expiry': true,
   // The right way up: more errors is worse.
   'error-rate': false
 }
@@ -914,10 +904,8 @@ export function hydrateAlerts(): Promise<void> {
 }
 
 const LABEL_KEYS: Record<AlertKind, MessageKey> = {
-  'vpn-down': 'store.alerts.label.vpnDown',
   'service-down': 'store.alerts.label.serviceDown',
   'pod-crashloop': 'store.alerts.label.podCrashloop',
-  'vpn-degraded': 'store.alerts.label.vpnDegraded',
   cpu: 'store.alerts.label.cpu',
   ram: 'store.alerts.label.ram',
   disk: 'store.alerts.label.disk',
@@ -931,7 +919,6 @@ const LABEL_KEYS: Record<AlertKind, MessageKey> = {
   'db-watch': 'store.alerts.label.dbWatch',
   'oom-kill': 'store.alerts.label.oomKill',
   'cert-expiry': 'store.alerts.label.certExpiry',
-  'vpn-cert-expiry': 'store.alerts.label.vpnCertExpiry',
   'error-rate': 'store.alerts.label.errorRate'
 }
 
@@ -962,7 +949,6 @@ const SUBJECT: Record<NumericAlertKind, string> = {
   // directories, so a certificate somewhere else on the box raises nothing
   // here — the same caveat disk states about `df -kP /`.
   'cert-expiry': 'The soonest certificate on this server',
-  'vpn-cert-expiry': 'This VPN profile’s own client certificate',
   // Says WHICH lines, because "errors" alone would be a claim about the
   // application. This counts journald priority err and worse, and an
   // application that logs its errors at `info` contributes none of them.
@@ -983,7 +969,6 @@ const RAISED_BODY: Record<NumericAlertKind, MessageKey> = {
   inode: 'store.alerts.notify.raisedBody.inode',
   load: 'store.alerts.notify.raisedBody.load',
   'cert-expiry': 'store.alerts.notify.raisedBody.certExpiry',
-  'vpn-cert-expiry': 'store.alerts.notify.raisedBody.vpnCertExpiry',
   'error-rate': 'store.alerts.notify.raisedBody.errorRate'
 }
 const backBelow: Record<NumericAlertKind, (threshold: number) => string> = {
@@ -995,7 +980,6 @@ const backBelow: Record<NumericAlertKind, (threshold: number) => string> = {
   // Which is what a renewal looks like from here, and the only thing that
   // produces it: nothing else moves this number upwards.
   'cert-expiry': (t) => `renewed and back above ${t} days`,
-  'vpn-cert-expiry': (t) => `renewed and back above ${t} days`,
   'error-rate': (t) => `back to ${t} a minute or below`
 }
 
@@ -1009,7 +993,6 @@ export const UNIT: Record<NumericAlertKind, string> = {
   inode: '%',
   load: ' per core',
   'cert-expiry': ' days',
-  'vpn-cert-expiry': ' days',
   'error-rate': ' a minute'
 }
 
@@ -1049,7 +1032,6 @@ const VALUE_CHIP: Record<NumericAlertKind, (v: number) => string> = {
   inode: percentChip,
   load: (v) => tr('store.alerts.chip.load', { value: fmt(v) }),
   'cert-expiry': daysChip,
-  'vpn-cert-expiry': daysChip,
   'error-rate': (v) => tr('store.alerts.chip.errorRate', { value: fmt(v) })
 }
 
@@ -1069,15 +1051,6 @@ const VALUE_PHRASE: Record<NumericAlertKind, (say: Translate, v: number) => stri
       : v === 0
         ? say('store.alerts.valuePhrase.certToday')
         : say('store.alerts.valuePhrase.certLeft', { count: fmt(v) }),
-  // Says what stops working, not just that a date passed. An expired client
-  // certificate does not degrade the VPN -- the connect fails outright, and
-  // openvpn's own log only says so afterwards, which is the gap this closes.
-  'vpn-cert-expiry': (say, v) =>
-    v < 0
-      ? say('store.alerts.valuePhrase.vpnCertPast', { count: fmt(-v) })
-      : v === 0
-        ? say('store.alerts.valuePhrase.certToday')
-        : say('store.alerts.valuePhrase.certLeft', { count: fmt(v) }),
   // The count as well as the rate, because "at 6 a minute" hides how much
   // there is to read and the hour is what somebody will actually go and look
   // at. The window is fixed at sixty minutes by the sweep it rides.
@@ -1088,10 +1061,8 @@ const VALUE_PHRASE: Record<NumericAlertKind, (say: Translate, v: number) => stri
 // The wire name for each kind. A Record rather than a ternary, so adding a kind
 // is a type error here instead of a metric quietly posting as 'memory'.
 const WEBHOOK_KIND: Record<StoreAlertKind, WebhookAlertKind> = {
-  'vpn-down': 'vpn-down',
   'service-down': 'service-down',
   'pod-crashloop': 'pod-crashloop',
-  'vpn-degraded': 'vpn-degraded',
   'backup-failed': 'backup-failed',
   cpu: 'cpu',
   ram: 'memory',
@@ -1105,7 +1076,6 @@ const WEBHOOK_KIND: Record<StoreAlertKind, WebhookAlertKind> = {
   'db-watch': 'db-watch',
   'oom-kill': 'oom-kill',
   'cert-expiry': 'cert-expiry',
-  'vpn-cert-expiry': 'vpn-cert-expiry',
   'error-rate': 'error-rate'
 }
 
@@ -1418,10 +1388,6 @@ const STATE_WORDS: Record<
         : say('store.alerts.state.serviceDown', { name }),
     resolved: (name) => `${name} is answering again`
   },
-  'vpn-down': {
-    raised: (say, name) => say('store.alerts.state.vpnDown', { name }),
-    resolved: (name) => `VPN ${name} is connected again`
-  },
   // The name here is a cluster context, not a server -- see the note on the
   // kind. The detail carries which pod, already scrubbed.
   'pod-crashloop': {
@@ -1430,14 +1396,6 @@ const STATE_WORDS: Record<
         ? say('store.alerts.state.podCrashloopDetail', { name, detail })
         : say('store.alerts.state.podCrashloop', { name }),
     resolved: (name) => `${name}: no pod restarted since the last check`
-  },
-  // Says what is wrong rather than that something is, because the fix is a
-  // different one: a tunnel that is up and silent is not reconnected, it is
-  // investigated. Never an endpoint in the words -- see the note above this
-  // table about what reaches an outbound field.
-  'vpn-degraded': {
-    raised: (say, name) => say('store.alerts.state.vpnDegraded', { name }),
-    resolved: (name) => `VPN ${name} is passing traffic again`
   },
   // The resolve is a REAL observation and not an assumption, which is what
   // earns this a place among the states rather than among the events: the
@@ -2141,41 +2099,6 @@ export function checkResourceAlerts(serverId: string, serverName: string, s: Res
  * so the panel and the alert can never disagree about which certificate is the
  * worst one or about whether a refused directory counts.
  */
-/**
- * A VPN profile's own client certificate, against the same threshold.
- *
- * Its own kind rather than `cert-expiry`, and the reason is the coverage page:
- * `cert-expiry` is answered by the posture sweep, and a VPN profile is not a
- * server and is never swept. Same threshold and same comparison as its
- * sibling, from the same module, because an alert that fires at a different
- * number from the panel it points at is worse than no alert.
- *
- * `null` returns without a word. A profile whose certificate could not be read
- * -- a pkcs12 bundle, an unparseable block -- has not told us it is fine.
- */
-export function checkVpnCertificateAlert(
-  profileId: string,
-  profileName: string,
-  notAfter: number | null | undefined,
-  now = Date.now()
-): void {
-  if (!useApp.getState().settings.resourceAlertsEnabled) return
-  if (notAfter === null || notAfter === undefined) return
-  // Floored, so "12 days" means at least twelve whole days and an expiry three
-  // days ago is -3 rather than -2.something rounded towards zero -- the same
-  // arithmetic readCertificate does, for the same reason.
-  const days = Math.floor((notAfter - now) / 86_400_000)
-  evaluate(
-    profileId,
-    profileName,
-    'vpn-cert-expiry',
-    days,
-    CERT_EXPIRY_DAYS,
-    now,
-    isCertificateExpiringSoon(days)
-  )
-}
-
 /**
  * How much a host is complaining, per minute.
  *

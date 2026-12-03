@@ -216,7 +216,6 @@ interface StoredServer {
   port?: number
   username?: string
   auth?: SshAuth
-  vpnProfileId?: string
   hops?: SshHop[]
 }
 
@@ -240,7 +239,6 @@ async function openSftpIo(dest: SftpBackupDestination): Promise<SftpIo> {
     port: server.port ?? 22,
     username: server.username ?? '',
     auth: server.auth ?? 'agent',
-    vpnProfileId: server.vpnProfileId,
     hops: server.hops ?? []
   })
   // allowPrompt false: a scheduled backup runs with nobody watching, and an
@@ -716,7 +714,6 @@ interface StoredDatabase {
   database?: string
   uri?: boolean
   sshServerId?: string | null
-  vpnProfileId?: string | null
 }
 
 /** Databases a dump can actually be taken from, for the panel to offer. Only
@@ -744,7 +741,7 @@ export function dumpableDatabases(): { id: string; name: string; engine: DumpEng
   for (const db of data?.databases ?? []) {
     const engine = dumpEngineFor(db.kind)
     if (!engine) continue
-    if (db.sshServerId || db.vpnProfileId || db.uri) continue
+    if (db.sshServerId || db.uri) continue
     if (!db.host || !db.database) continue
     out.push({ id: db.id, name: db.name ?? db.database, engine })
   }
@@ -758,8 +755,8 @@ export function dumpableDatabases(): { id: string; name: string; engine: DumpEng
  * The refusals are deliberate and each names a thing this does not do rather
  * than trying and failing halfway:
  *
- *  - A bastion or a VPN means the database is not reachable from this process
- *    at that host and port. dbOps opens a forward for exactly this reason;
+ *  - A bastion means the database is not reachable from this process at that
+ *    host and port. dbOps opens a forward for exactly this reason;
  *    a dump that ignored it would sit there until the TCP connect timed out
  *    and then report a network error about the wrong address.
  *  - A connection defined by a URI carries its own credentials and options in
@@ -783,10 +780,10 @@ export function databaseDumpTarget(
       error: `Dumps are supported for PostgreSQL, MySQL and MongoDB, and this one is ${db.kind ?? 'of an unknown kind'}. Redis is not among them: its own persistence is a snapshot the server writes, not something a client can ask for and stream.`
     }
   }
-  if (db.sshServerId || db.vpnProfileId) {
+  if (db.sshServerId) {
     return {
       error:
-        'This database is reached through a bastion or a VPN, and a dump runs from this machine directly — so it would be pointed at an address it cannot reach.'
+        'This database is reached through a bastion, and a dump runs from this machine directly — so it would be pointed at an address it cannot reach.'
     }
   }
   if (db.uri) {

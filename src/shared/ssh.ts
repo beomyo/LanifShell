@@ -20,10 +20,10 @@ export interface SshHop {
    * The identity this hop's HOST KEY is remembered under, when `host:port` is
    * not it.
    *
-   * A hop routed through a VPN or a tunnel is rewritten to dial
+   * A hop routed through a tunnel is rewritten to dial
    * `127.0.0.1:<a freshly allocated port>`, and the known-hosts entry used to
    * be keyed on that. A port that is different on every connection is an
-   * identity that can never match twice, so a server behind Tailscale asked to
+   * identity that can never match twice, so a server behind such a tunnel asked
    * be trusted again every single time -- and each yes wrote a useless entry
    * for `127.0.0.1:<port>`, which is not merely noise: a later, unrelated
    * service on that port would inherit the trust.
@@ -414,8 +414,8 @@ export interface MetricsResult {
  *   The filesystems could not be read: connect ETIMEDOUT 192.168.19.7:1051
  *
  * on a host the background monitor was sampling perfectly well one panel over.
- * A first fix wrapped the handlers in resolveChainSecrets/withVpnTransport,
- * which repaired credentials and VPN and left the shape mismatch untouched,
+ * A first fix wrapped the handlers in resolveChainSecrets, which repaired
+ * credentials and left the shape mismatch untouched,
  * because the config it was resolving had never carried the chain.
  *
  * Typing it is what makes the mistake impossible rather than merely fixed:
@@ -429,13 +429,13 @@ export interface MetricsResult {
  */
 export type OnDemandTarget =
   | { local: true }
-  | (SshHop & { serverId?: string; hops?: SshHop[]; vpnProfileId?: string; serverName?: string })
+  | (SshHop & { serverId?: string; hops?: SshHop[]; serverName?: string })
 
 /**
  * A trusted-host entry whose identity is a loopback address.
  *
  * These are wreckage from a bug, not something a normal connection produces.
- * Until 0.36.2 a hop routed through a VPN or tunnel was rewritten to dial
+ * Until 0.36.2 a hop routed through a tunnel was rewritten to dial
  * `127.0.0.1:<a freshly allocated port>` and its host key was filed under THAT,
  * so every connection to such a server asked to trust it again and left another
  * entry behind. A user who went through it a dozen times has a dozen of them.

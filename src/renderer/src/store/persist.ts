@@ -51,7 +51,6 @@ interface Persisted {
   activeWorkspaceId?: unknown
   folders: unknown
   servers: unknown
-  vpns: unknown
   tunnels: unknown
   databases: unknown
   settings: unknown
@@ -272,7 +271,6 @@ async function hydrate(): Promise<void> {
       state.folders !== prev.folders ||
       monitorGroupsRefChanged ||
       serversRefChanged ||
-      state.vpns !== prev.vpns ||
       state.tunnels !== prev.tunnels ||
       state.databases !== prev.databases ||
       state.httpChecks !== prev.httpChecks ||
@@ -291,7 +289,6 @@ async function hydrate(): Promise<void> {
       state.folders !== prev.folders ||
       monitorGroupsContentChanged ||
       serversContentChanged ||
-      state.vpns !== prev.vpns ||
       state.tunnels !== prev.tunnels ||
       state.databases !== prev.databases ||
       // The HTTP client's collections and environments are not in this store:
@@ -385,7 +382,6 @@ const STORE_KEYS = new Set([
   'monitorGroups',
   'folders',
   'servers',
-  'vpns',
   'tunnels',
   'databases',
   'httpChecks',
@@ -438,7 +434,6 @@ function save(): Promise<void> {
       monitorGroups: s.monitorGroups,
       folders: s.folders,
       servers: s.servers,
-      vpns: s.vpns,
       tunnels: s.tunnels,
       databases: s.databases,
       cicdConnections: s.cicdConnections,

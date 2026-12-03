@@ -105,7 +105,6 @@ const RISKY_ACTION_KEYS: MessageKey[] = [
   'shared.mcp.riskyAction.databaseWrites',
   'shared.mcp.riskyAction.sshTunnels',
   'shared.mcp.riskyAction.savedServers',
-  'shared.mcp.riskyAction.vpn',
   'shared.mcp.riskyAction.ciPipelines'
 ]
 
@@ -133,7 +132,6 @@ export type AiCapability =
   | 'firewallRules'
   | 'sudoersRead'
   | 'manageServers'
-  | 'vpnControl'
   | 'containers'
   | 'containerControl'
   | 'fleetRead'
@@ -234,14 +232,6 @@ export const AI_CAPABILITIES: { id: AiCapability; label: string; detail: string 
   // connection list, and a second switch for the same act would be one an
   // administrator could leave open while believing they had shut it.
   capability('manageServers'),
-  // Says what it grants and what it does not. It used to say "and starts
-  // or stops them", which promised something no value of this setting
-  // delivers: an frp reverse proxy makes a port on the user's own machine
-  // reachable from the internet, so set_vpn refuses one and no access group
-  // can permit it -- only a session the human has put in Bypass mode. A permission UI that offers a power the
-  // code refuses is how an operator ends up believing they granted less
-  // than they did, or more.
-  capability('vpnControl'),
   capability('containers'),
   capability('containerControl'),
   capability('backupRead'),

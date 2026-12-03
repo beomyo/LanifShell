@@ -4,7 +4,7 @@ import { readFileSync, existsSync, copyFileSync } from 'node:fs'
 import { atomicWriteFileSync } from './atomicWrite'
 import { secretsAvailable } from './secretsBackend'
 
-// Workspaces, folders, servers, databases, tunnels, VPNs, CI connections.
+// Workspaces, folders, servers, databases, tunnels, CI connections.
 // Credentials are NOT here — those are secrets.ts and the vault — but the
 // estate is, and an estate is the reconnaissance half of an attack: which
 // hosts exist, which accounts, which ports, how they are grouped.

@@ -78,7 +78,7 @@ export { secretsAvailable }
  * requirement was built on in the first place.
  *
  * A prefix rather than a list, because there is one per destination, and one
- * that no server, database, VPN or CI id can produce: those are generated ids
+ * that no server, database or CI id can produce: those are generated ids
  * and none of them starts with two underscores.
  *
  * The consequence has to be said in the UI where the choice is made: a

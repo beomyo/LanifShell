@@ -756,7 +756,6 @@ function hopForward(
 export async function openChain(
   cfg: SshHop & {
     hops?: SshHop[]
-    vpnProfileId?: string
     cloudTarget?: CloudTarget
     serverName?: string
     serverId?: string
@@ -775,7 +774,7 @@ export async function openChain(
 ): Promise<{ clients: Client[]; client: Client; close?: () => void }> {
   // A cloud server is dialled through whatever its provider brokered. Checked
   // first because it is the more specific case: a cloud target carries its own
-  // address and credential, and the VPN question does not arise for one.
+  // address and credential.
   if (cfg.cloudTarget) return openChainOverCloud(cfg, onHop, allowPrompt)
   return openChainDirect(cfg, onHop, allowPrompt)
 }
@@ -904,16 +903,15 @@ export interface PooledConnection {
   // The hop this connection was opened through, held for as long as this
   // connection lives so a shared bastion is not torn down underneath it.
   parent?: PooledConnection
-  // Tears down whatever transport this connection was dialled through: a VPN
-  // forward and its live-dependent registration, or a cloud provider's tunnel
-  // and the temporary credential directory beside it. Held here rather than by
+  // Tears down whatever transport this connection was dialled through: a cloud
+  // provider's tunnel and the temporary credential directory beside it. Held here rather than by
   // the caller because the pool outlives any one acquire(): the socket must
   // stay up until the last session using it lets go.
   transportRelease?: () => void
   /**
    * The target this connection was dialled FOR: account, address, port and
-   * cloud target as the caller asked, before any VPN forward or cloud broker
-   * rewrote the address. Set by the first `acquire` that returned it.
+   * cloud target as the caller asked, before any cloud broker rewrote the
+   * address. Set by the first `acquire` that returned it.
    *
    * A folder share is checked against this, not against the saved record: the
    * record can have changed since the connection was made, and a share
@@ -940,7 +938,6 @@ const connecting = new Map<string, { promise: Promise<PooledConnection>; allowPr
 export function hopKey(
   hop: SshHop & {
     serverId?: string
-    vpnProfileId?: string
     cloudTarget?: CloudTarget
     poolTag?: string
   },
@@ -952,24 +949,11 @@ export function hopKey(
   // The transport is part of a connection's identity, not a detail of how it
   // was dialled.
   //
-  // `vpnProfileId` stops a server whose profile changed from reusing a pooled
-  // connection still riding the old tunnel — the UI would say one network while
-  // the bytes went over another.
+  // `poolTag` distinguishes two connections to the same server reached by
+  // different transports: a hop with a serverId keys on that id alone, so
+  // without a tag a direct connection and a tunnelled one would share a key.
   //
-  // `poolTag` covers the sharper case: a hop dialled through a VPN forward has
-  // had its host and port rewritten to an ephemeral loopback port, but a hop
-  // with a serverId keys on that id alone — so without a tag, a direct
-  // connection and a tunnelled one to the same server would share a key.
-  //
-  // It names the VPN and NOT the forward's port. A port that changes on every
-  // call is an identity that never repeats, and a key that never repeats is a
-  // pool that never hits: see vpnDial, where that cost every VPN-routed command
-  // its own full authentication. The forward cannot go stale under a live
-  // connection because the connection owns it -- `transportRelease` closes it when
-  // the connection is destroyed, not when an acquire ends.
-  //
-  // `rev` is the credentials half of the same argument the VPN paragraph
-  // above makes. A hop with a serverId keys on that id alone, so editing a
+  // `rev` is the credentials half of the same argument. A hop with a serverId keys on that id alone, so editing a
   // server's host, port, username or auth changed the record and left every
   // key identical -- the next connect was handed a pooled connection still
   // authenticated to the old box. Bumped by `updateServer` on every save, so
@@ -980,10 +964,9 @@ export function hopKey(
   // is load-bearing: `keyOwnsServer` below accepts `srv:<id>` followed by a
   // `|`, so eviction and session recovery keep working untouched. Folding it
   // into `self` would break both silently.
-  const via = hop.vpnProfileId ? `|vpn:${hop.vpnProfileId}` : ''
   const tag = hop.poolTag ? `|${hop.poolTag}` : ''
   const rev = hop.rev ? `|rev:${hop.rev}` : ''
-  return parentKey ? `${parentKey}>${self}${via}${tag}${rev}` : `${self}${via}${tag}${rev}`
+  return parentKey ? `${parentKey}>${self}${tag}${rev}` : `${self}${tag}${rev}`
 }
 
 function destroy(conn: PooledConnection): void {
@@ -994,13 +977,13 @@ function destroy(conn: PooledConnection): void {
   }
   // Let the bastion go once nothing is riding on it any more.
   if (conn.parent) release(conn.parent)
-  // Same for the VPN forward underneath it. Doing this here rather than in
+  // Same for the transport underneath it. Doing this here rather than in
   // release() matters: release() is also the idle path, and a connection
-  // sitting in the idle window still has a live socket through the forward.
+  // sitting in the idle window still has a live socket through the tunnel.
   try {
     conn.transportRelease?.()
   } catch {
-    /* a forward that is already gone must not stop the rest of the teardown */
+    /* a transport that is already gone must not stop the rest of the teardown */
   }
   conn.transportRelease = undefined
 }
@@ -1084,18 +1067,15 @@ async function acquireOne(
     pool.set(key, conn)
     client.on('close', () => {
       if (pool.get(key) === conn) pool.delete(key)
-      // Release the VPN forward here too, not only from destroy().
+      // Release the transport here too, not only from destroy().
       //
       // destroy() runs on the idle path, and with `setPoolIdle(-1)` it never
-      // runs at all — so a connection the network dropped kept its loopback
-      // listener, its goroutines in netd, and its live-dependent registration
-      // for the life of the app. That registration is what the stop
-      // confirmation counts, so it went on naming sessions that no longer
-      // existed. A dead client can never need its forward again.
+      // runs at all — so a connection the network dropped kept its tunnel for
+      // the life of the app. A dead client can never need it again.
       try {
         conn.transportRelease?.()
       } catch {
-        /* a forward already gone must not break the close path */
+        /* a transport already gone must not break the close path */
       }
       conn.transportRelease = undefined
     })
@@ -1123,7 +1103,6 @@ export async function acquire(
   cfg: SshHop & {
     serverId?: string
     hops?: SshHop[]
-    vpnProfileId?: string
     cloudTarget?: CloudTarget
     serverName?: string
   },
@@ -1133,20 +1112,15 @@ export async function acquire(
   // — never taken from the renderer. See verifyHostKey.
   allowPrompt = true
 ): Promise<PooledConnection> {
-  // Behind a VPN, the first hop is dialled through a loopback forward into the
-  // tunnel. The forward is attached to the pooled connection rather than
-  // released here, because the pool outlives this call — closing it now would
-  // cut the connection the moment it was handed over.
   // A cloud server is reached through whatever its provider brokered: a tunnel,
   // or an address the provider resolved, plus a credential that expires on its
-  // own. Same shape as vpnDial and released the same way - the process has to
-  // outlive the acquire and die with the connection.
+  // own. The release is attached to the pooled connection rather than called
+  // here, because the pool outlives this call - the process has to outlive the
+  // acquire and die with the connection.
   /**
    * A cloud target the pool already holds is not brokered again.
    *
-   * vpnDial is cheap enough to run and throw away on a pool hit - it starts an
-   * already-running profile and opens one forward. Brokering a cloud
-   * connection is not: it is three or four provider CLI invocations and, for a
+   * Brokering a cloud connection is not cheap: it is three or four provider CLI invocations and, for a
    * private instance, spawning a tunnel and waiting for it to bind. Running
    * that on every acquire and discarding it on the hit would put several
    * seconds and several API calls behind every `sshExec` - and the metrics
@@ -1170,15 +1144,9 @@ export async function acquire(
   /**
    * Cloud first, matching openChain.
    *
-   * The two paths used to disagree - this one preferred the VPN, openChain
-   * preferred the cloud target - so a server carrying both (a VPN can be
-   * assigned to any server from the VPN panel, including a cloud one) behaved
-   * one way for a terminal and the other for `Test connection`. Whichever rule
-   * is right, they have to be the same rule.
-   *
-   * Cloud is the right one: the provider hands back either a loopback tunnel on
-   * this machine or an address it resolved, and neither is reached over a VPN.
-   * The VPN is not silently useful here, it is simply not in the path.
+   * The two paths must agree: the provider hands back either a loopback tunnel
+   * on this machine or an address it resolved, so a terminal and `Test
+   * connection` dial the same thing.
    */
   const dial = cfg.cloudTarget ? await cloudDial(cfg) : null
   const effective = dial?.cfg ?? cfg
@@ -1243,9 +1211,8 @@ export async function acquire(
  * Have the cloud provider broker this connection, and return a config that
  * dials what it handed back.
  *
- * Deliberately the same shape as vpnDial below, because it is the same idea: an
- * outer transport that has to be brought up before the SSH dial and torn down
- * after the last user of it lets go. The difference is only who provides it.
+ * An outer transport that has to be brought up before the SSH dial and torn
+ * down after the last user of it lets go.
  *
  * Everything cloud-specific stops here. What comes out is an ordinary SshHop -
  * an address, a username and a credential - so the chain walk, the pool, the
@@ -1269,9 +1236,8 @@ function recordCloudLifecycle(provider: string, serverName: string | undefined, 
  *
  * The provider hands back either a loopback tunnel on THIS machine or an
  * address it resolved for us. Neither is reachable "through" a bastion, and
- * the rewrite would be nonsense in any case: the VPN path replaces the first
- * hop because a VPN carries the route to the bastion, whereas a cloud broker
- * produces the destination itself. Replacing hops[0] with it would dial the
+ * the rewrite would be nonsense in any case: a cloud broker produces the
+ * destination itself rather than a route to it. Replacing hops[0] with it would dial the
  * target, then try to reach the real target through it.
  *
  * Refused rather than quietly ignored, because silently dropping a bastion is
@@ -1376,7 +1342,7 @@ export function invalidate(conn: PooledConnection): void {
  * as a bastion it was reached through?
  *
  * A chained key is `parent>self`. `hopKey` writes a server's own segment as
- * `srv:<id>`, optionally followed by `|vpn:…`, `|<poolTag>` and `|rev:…` — so
+ * `srv:<id>`, optionally followed by `|<poolTag>` and `|rev:…` — so
  * an exact match, or that same id followed by a `|`, is that server's segment.
  *
  * It used to ask only about the LAST segment, on the reasoning that the last
@@ -1906,7 +1872,7 @@ export interface FreshSession {
 }
 
 export async function sshOpenFresh(
-  cfg: SshHop & { serverId?: string; hops?: SshHop[]; vpnProfileId?: string; serverName?: string },
+  cfg: SshHop & { serverId?: string; hops?: SshHop[]; serverName?: string },
   /**
    * PASS ONE if the person may be asked something, and do not rely on this
    * default.
@@ -1979,7 +1945,7 @@ function closeChain(chain: { clients: Client[]; close?: () => void }): void {
   try {
     chain.close?.()
   } catch {
-    /* a VPN forward already closed must not break the teardown */
+    /* a transport already closed must not break the teardown */
   }
 }
 
@@ -2117,7 +2083,7 @@ function cleanup(sessionId: string): void {
  * in front of it, the `ssh:test` IPC handler, is the one that opts in.
  */
 export async function sshTest(
-  cfg: SshHop & { hops?: SshHop[]; vpnProfileId?: string; serverName?: string; serverId?: string },
+  cfg: SshHop & { hops?: SshHop[]; serverName?: string; serverId?: string },
   allowPrompt = false
 ): Promise<{ ok: boolean; error?: string }> {
   let chain: { clients: Client[]; close?: () => void } | null = null

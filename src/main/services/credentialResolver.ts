@@ -46,8 +46,8 @@ export type CredentialSource = 'vault' | 'keychain' | 'inline' | 'none'
 export { VAULT_LOCKED }
 
 export class VaultLockedError extends Error {
-  // The subject is a parameter only so a VPN profile does not have to describe
-  // itself as a server. The default is what every existing caller produces.
+  // The subject is a parameter so a caller can say what it was authenticating.
+  // The default is what every existing caller produces.
   constructor(subject = 'this server authenticates with a vault credential') {
     super(`${VAULT_LOCKED}: ${subject}, and the vault is locked.`)
     this.name = 'VaultLockedError'
@@ -55,8 +55,8 @@ export class VaultLockedError extends Error {
 }
 
 /** Recognises the locked-vault failure across a module boundary, so a caller
- *  can map it onto its own error vocabulary (the VPN layer turns it into
- *  `vault-locked`) instead of reporting it as an internal fault. */
+ *  can map it onto its own error vocabulary (`vault-locked`) instead of
+ *  reporting it as an internal fault. */
 export function isVaultLockedError(e: unknown): e is VaultLockedError {
   return e instanceof VaultLockedError || (e instanceof Error && e.message.includes(VAULT_LOCKED))
 }
@@ -337,7 +337,7 @@ function envSecretValuesForServer(serverId: string): string[] {
 /** One field of a vault entry, resolved for the API credential proxy
  *  (roadmap item 7).
  *
- *  Same contract as `resolveVpnSecrets` above and for the same reason:
+ *  Same contract as `resolveChainSecrets` above and for the same reason:
  *  resolved at the moment of use and returned, never cached, so nothing holds
  *  a copy of an API key after the vault re-locks. A locked vault throws
  *  `VaultLockedError` rather than returning null — a null would be

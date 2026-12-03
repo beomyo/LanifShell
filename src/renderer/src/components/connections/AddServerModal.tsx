@@ -655,7 +655,6 @@ export function AddServerModal(): React.JSX.Element {
       username: speaks === 'rdp' ? rdpAccount : username.trim() || 'root',
       auth,
       route: hops,
-      vpnProfileId: null,
       ...(cloudTarget ? { cloud: cloudTarget } : {}),
       // Only meaningful where there is a shell to withhold. An RDP-only
       // machine has none, and carrying `sftpOnly` there would describe a

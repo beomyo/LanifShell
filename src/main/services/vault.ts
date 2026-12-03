@@ -254,7 +254,7 @@ export async function vaultUnlock(password: string): Promise<VaultResult> {
     // that makes it reachable is `secured`: the vault IS unlocked, the
     // renderer holds no plaintext, and a surface that wants some asks for the
     // password again. One typo there stopped the fleet sampler, the backups,
-    // CI polling and VPN autostart together, and the only way back was typing
+    // CI polling together, and the only way back was typing
     // the password correctly — which the user had no reason to think was
     // suddenly required, because it had all been working a moment earlier.
     //
@@ -383,8 +383,8 @@ export function vaultLock(): VaultResult {
  *
  *   The read. `vaultList` and `vaultEntriesForResolve` both serve `cache`, so
  *   the pulled entries were invisible for the rest of the session, and every
- *   synced record that points at one (CI connections, VPN profiles, secret
- *   environment variables) stayed unresolved. Servers and databases are a
+ *   synced record that points at one (CI connections, secret environment
+ *   variables) stayed unresolved. Servers and databases are a
  *   separate gap: their link to a vault entry is device-local and does not
  *   sync at all (see NOT_SYNCED.secrets).
  *
@@ -456,8 +456,8 @@ export function vaultList(): VaultListResult {
  * stopped at once. Both halves of that were this one line.
  *
  * Returns null rather than a result object so each caller raises its own
- * VaultLockedError with its own subject — a VPN profile should not have to
- * describe itself as a server.
+ * VaultLockedError with its own subject — a caller should not have to describe
+ * itself as a server.
  *
  * keeping the two reads separate is what keeps a new background consumer from
  * reaching for `vaultList` instead: a type cannot say "IPC handlers only".

@@ -70,7 +70,7 @@
 //
 // THE FALSE POSITIVE THIS ACCEPTS, named rather than discovered later: two
 // genuinely different machines can carry the same `host:port` — `10.0.0.5:22`
-// on either side of two VPN profiles, say. Address matching will call them one
+// reached over two different networks, say. Address matching will call them one
 // machine and refuse a reboot that was in fact fine. That is the direction this
 // file errs in everywhere else: a false refusal costs one deliberate run on one
 // host, and a false pass costs the bastion mid-upgrade. The refusal names the

@@ -29,8 +29,6 @@ import type {
   WorkspaceColor,
   Folder,
   FolderKind,
-  VpnProfile,
-  VpnStatus,
   Tunnel,
   DatabaseConn
 } from '../types'
@@ -41,7 +39,7 @@ import type { TerminalScheme } from '../../../shared/terminalTheme'
 import { bridgeHas } from '../lib/bridge'
 import { DEFAULT_SSH_AGENT_SETTINGS, type SshAgentSettings } from '../../../shared/sshAgentHost'
 
-// Clean default: a single empty workspace. No sample servers/VPNs/tunnels.
+// Clean default: a single empty workspace. No sample servers/tunnels.
 const DEFAULT_WORKSPACE: Workspace = {
   id: 'ws-default',
   name: 'Personal',
@@ -476,8 +474,8 @@ export type ModalKind =
   | 'report-bug'
   | null
 
-/** Which of the three destinations the Tunnels & VPN view is showing. */
-export type TunnelsTab = 'tunnels' | 'vpn' | 'frp' | 'inspect'
+/** Which of the two destinations the Tunnels view is showing. */
+export type TunnelsTab = 'tunnels' | 'inspect'
 
 // What openTab takes: a Tab minus the fields the store mints, with the
 // workspace optional.
@@ -510,13 +508,6 @@ interface AppState {
    */
   hydrated: boolean
   servers: Server[]
-  vpns: VpnProfile[]
-  // Live status per profile id, straight off `vpn:status:<id>`. Kept beside the
-  // profiles rather than on them, and deliberately outside the persisted slice:
-  // a profile is a saved definition that belongs in a backup, a status is a
-  // reading that ticks once a second. Merging the two would make every
-  // handshake sample look like an edit and mark the backup out of date.
-  vpnStatuses: Record<string, VpnStatus>
   tunnels: Tunnel[]
   databases: DatabaseConn[]
   /** External service checks. See shared/httpMonitor.ts. */
@@ -534,7 +525,7 @@ interface AppState {
   // navigation
   activeWorkspaceId: string
   activity: ActivityView
-  // Which destination the Tunnels & VPN view stands on. Session-only, like
+  // Which destination the Tunnels view stands on. Session-only, like
   // `activity` itself and for the same reason: persist.ts saves the data a
   // backup needs, and where someone happened to be looking is not that.
   tunnelsTab: TunnelsTab
@@ -645,7 +636,6 @@ interface AppState {
   workspaceDatabases: () => DatabaseConn[]
   workspaceServers: () => Server[]
   workspaceFolders: (kind?: FolderKind) => Folder[]
-  workspaceVpns: () => VpnProfile[]
   workspaceTunnels: () => Tunnel[]
   // Non-system groups in display order, then the Ungrouped bucket last.
   workspaceMonitorGroups: () => MonitorGroup[]
@@ -805,8 +795,6 @@ interface AppState {
   addTunnel: (input: Omit<Tunnel, 'id' | 'workspaceId' | 'status'> & { workspaceId?: UUID }) => string
   deleteTunnel: (id: string) => void
   setTunnelStatus: (id: string, status: Tunnel['status']) => void
-  setVpnProfiles: (profiles: VpnProfile[]) => void
-  upsertVpnProfile: (profile: VpnProfile) => void
   setHttpChecks: (checks: HttpCheck[]) => void
   upsertCicdConnection: (connection: CicdConnection) => void
   setCicdConnections: (connections: CicdConnection[]) => void
@@ -816,8 +804,6 @@ interface AppState {
    * a bulk set that shortens the list is a delete too.
    */
   deleteCicdConnection: (id: string) => void
-  removeVpnProfile: (id: string) => void
-  setVpnStatus: (id: string, status: VpnStatus) => void
   replaceAll: (
     data: Partial<
       Pick<
@@ -830,7 +816,6 @@ interface AppState {
         | 'tabCwd'
         | 'folders'
         | 'servers'
-        | 'vpns'
         | 'tunnels'
         | 'databases'
         | 'httpChecks'
@@ -1148,7 +1133,7 @@ function activatedTabs(tabs: Tab[], id: string | null): Tab[] {
  * own. This is what makes it immediate rather than leaving a session
  * authenticated to a host the user just repointed idling for fifteen minutes.
  *
- * `typeof window` for the same reason `releaseVpnSecrets` below gives: a bare
+ * `typeof window` for the same reason `releaseCicdSecrets` below gives: a bare
  * reference to an undeclared global is a ReferenceError, not undefined, so the
  * optional chain does not help outside a browser.
  */
@@ -1166,9 +1151,6 @@ function retireServerConnections(id: string): void {
   quietly(window.lanifshell?.sftp?.disconnect?.(id))
   quietly(window.lanifshell?.metrics?.disconnect?.(id))
 }
-
-// VPN support was removed from this build; there is nothing to release.
-function releaseVpnSecrets(_profiles: VpnProfile[]): void {}
 
 // The providers `shared/cicd.ts` has an adapter for. Hardcoded because
 // `CicdProvider` is a type and erases at runtime, and shared/cicd.ts is not
@@ -1215,8 +1197,8 @@ function normalizeCicd(c: CicdConnection): CicdConnection {
   }
 }
 
-// Releases the vault entries a set of doomed connections owned. Same contract
-// as releaseVpnSecrets above, including the fire-and-forget: the row is already
+// Releases the vault entries a set of doomed connections owned. Fire-and-forget:
+// the row is already
 // gone from the slice, and a failed release leaves an unreferenced vault entry
 // rather than a broken UI.
 function releaseCicdSecrets(connections: CicdConnection[]): void {
@@ -1232,29 +1214,12 @@ function releaseCicdSecrets(connections: CicdConnection[]): void {
   }
 }
 
-// Clears `vpnProfileId` on every row pointing at a profile that is going away.
-// Main already reads a dangling reference as "connect directly" rather than
-// failing, so a leftover pointer breaks nothing — but it is a lie the saved
-// blob keeps telling, and it resurfaces as a "(missing profile)" row in every
-// form that reads it. Returns the array unchanged when nothing pointed at a
-// doomed profile, so persist.ts's reference comparison does not report a
-// backup as stale over a delete that touched none of these.
-function detachVpn<T extends { vpnProfileId: string | null }>(
-  rows: T[],
-  doomed: Set<string>
-): T[] {
-  const hit = (r: T): boolean => !!r.vpnProfileId && doomed.has(r.vpnProfileId)
-  return rows.some(hit) ? rows.map((r) => (hit(r) ? { ...r, vpnProfileId: null } : r)) : rows
-}
-
 export const useApp = create<AppState>((set, get) => ({
   workspaces: [DEFAULT_WORKSPACE],
   folders: [],
   monitorGroups: [],
   hydrated: false,
   servers: [],
-  vpns: [],
-  vpnStatuses: {},
   tunnels: [],
   databases: [],
   httpChecks: [],
@@ -1309,7 +1274,6 @@ export const useApp = create<AppState>((set, get) => ({
   workspaceServers: () => get().servers.filter((s) => s.workspaceId === get().activeId()),
   workspaceFolders: (kind: FolderKind = 'server') =>
     get().folders.filter((f) => f.workspaceId === get().activeId() && (f.kind ?? 'server') === kind),
-  workspaceVpns: () => get().vpns.filter((v) => v.workspaceId === get().activeId()),
   workspaceTunnels: () => get().tunnels.filter((t) => t.workspaceId === get().activeId()),
   workspaceMonitorGroups: () => {
     const mine = get().monitorGroups.filter((g) => g.workspaceId === get().activeId())
@@ -2039,14 +2003,7 @@ export const useApp = create<AppState>((set, get) => ({
       if (s.workspaces.length <= 1) return {}
       const remaining = s.workspaces.filter((w) => w.id !== id)
       const doomedServers = new Set(s.servers.filter((v) => v.workspaceId === id).map((v) => v.id))
-      // Profiles are workspace-scoped, so in practice only this workspace's own
-      // records name them — but a record that survives the cascade must not
-      // keep pointing at one that did not.
-      const doomedVpns = new Set(s.vpns.filter((v) => v.workspaceId === id).map((v) => v.id))
-      // The profiles go with the workspace, but their vault entries do not go by
-      // themselves — release them for the same reason removeVpnProfile does.
-      releaseVpnSecrets(s.vpns.filter((v) => v.workspaceId === id))
-      // Same for CI tokens. A connection deleted through the cascade never
+      // CI tokens. A connection deleted through the cascade never
       // passes deleteCicdConnection, so without this line every token in the
       // workspace is orphaned in the vault with nothing left pointing at it.
       releaseCicdSecrets(s.cicdConnections.filter((c) => c.workspaceId === id))
@@ -2062,10 +2019,9 @@ export const useApp = create<AppState>((set, get) => ({
         ...prunePaneState(s, new Set(s.tabs.filter((t) => !kept.has(t.id)).map((t) => t.id))),
         workspaces: remaining,
         folders: s.folders.filter((f) => f.workspaceId !== id),
-        servers: detachVpn(s.servers.filter((v) => v.workspaceId !== id), doomedVpns),
+        servers: s.servers.filter((v) => v.workspaceId !== id),
         monitorGroups: s.monitorGroups.filter((g) => g.workspaceId !== id),
-        databases: detachVpn(s.databases.filter((d) => d.workspaceId !== id), doomedVpns),
-        vpns: s.vpns.filter((v) => v.workspaceId !== id),
+        databases: s.databases.filter((d) => d.workspaceId !== id),
         tunnels: s.tunnels.filter((t) => t.workspaceId !== id),
       httpChecks: s.httpChecks.filter((c) => c.workspaceId !== id),
         cicdConnections: s.cicdConnections.filter((c) => c.workspaceId !== id),
@@ -2108,9 +2064,6 @@ export const useApp = create<AppState>((set, get) => ({
           favorite: false,
           os: input.os ?? 'Linux',
           route: input.route ?? [],
-          // Direct by default. A server that silently rode a VPN nobody chose
-          // would be a surprising thing to inherit from a bulk import.
-          vpnProfileId: input.vpnProfileId ?? null,
           // Both of these are optional fields the *editor* has always sent and
           // this action has always dropped, because it builds the record field
           // by field rather than spreading the input. So a server saved with
@@ -2209,7 +2162,6 @@ export const useApp = create<AppState>((set, get) => ({
         ...s.databases,
         {
           ...input,
-          vpnProfileId: input.vpnProfileId ?? null,
           id,
           workspaceId: input.workspaceId ?? s.activeWorkspaceId
         }
@@ -2301,8 +2253,6 @@ export const useApp = create<AppState>((set, get) => ({
         : s
     ),
 
-  setVpnProfiles: (profiles) => set({ vpns: profiles }),
-
   setHttpChecks: (checks) => set({ httpChecks: checks }),
 
   // Not `set({ cicdConnections })`, which is all setHttpChecks needs to be.
@@ -2347,59 +2297,6 @@ export const useApp = create<AppState>((set, get) => ({
       if (!doomed) return s
       releaseCicdSecrets([doomed])
       return { cicdConnections: s.cicdConnections.filter((c) => c.id !== id) }
-    }),
-
-  upsertVpnProfile: (profile) =>
-    set((s) => ({
-      vpns: s.vpns.some((v) => v.id === profile.id)
-        ? s.vpns.map((v) => (v.id === profile.id ? profile : v))
-        : [...s.vpns, profile]
-    })),
-
-  removeVpnProfile: (id) =>
-    set((s) => {
-      const doomed = s.vpns.find((v) => v.id === id)
-      // The profile is just JSON in the saved blob, but its key material is in
-      // the vault and nothing else points at it once this row is gone.
-      if (doomed) releaseVpnSecrets([doomed])
-      // The live status goes too; leaving it behind would keep a deleted
-      // profile "connected" for anything reading the map by id.
-      const { [id]: _gone, ...vpnStatuses } = s.vpnStatuses
-      // Detached in the same action as the delete, so the saved blob is never
-      // written with a pointer to a profile that no longer exists.
-      const doomedIds = new Set([id])
-      return {
-        vpns: s.vpns.filter((v) => v.id !== id),
-        servers: detachVpn(s.servers, doomedIds),
-        databases: detachVpn(s.databases, doomedIds),
-        vpnStatuses
-      }
-    }),
-
-  // Called on every coalesced status tick, so it has to be a true no-op when
-  // nothing moved — same reasoning as setTunnelStatus above. Comparing the
-  // sample timestamp is enough: main only re-emits when the payload differs.
-  setVpnStatus: (id, status) =>
-    set((s) => {
-      const prev = s.vpnStatuses[id]
-      if (
-        prev &&
-        prev.state === status.state &&
-        prev.restarts === status.restarts &&
-        prev.error === status.error &&
-        // The authorisation link is DISPLAYED, so it belongs in the comparison
-        // that decides whether anything moved. Leaving it out dropped two
-        // updates that matter and look like the feature is stuck: a link
-        // arriving while the state is still `authenticating` never reached the
-        // card at all, and a re-auth — which mints a NEW url — left the card
-        // showing the old one, which is a dead link under a message that never
-        // goes away.
-        prev.authUrl === status.authUrl &&
-        prev.stats?.sampledAt === status.stats?.sampledAt
-      ) {
-        return s
-      }
-      return { vpnStatuses: { ...s.vpnStatuses, [id]: status } }
     }),
 
   moveDatabaseToFolder: (databaseId, folderId) =>
@@ -2623,12 +2520,8 @@ export const useApp = create<AppState>((set, get) => ({
         data.activeWorkspaceId ?? s.activeWorkspaceId
       ),
       folders: (data.folders ?? s.folders).map((f) => ({ ...f, kind: f.kind ?? 'server' })),
-      // Saves written before a server could name a VPN have no such key at all.
-      // Normalising on load rather than defaulting at every read keeps
-      // "null means direct" the one representation the rest of the app sees.
       servers: (data.servers ?? s.servers).map(withoutShares).map((sv) => ({
         ...sv,
-        vpnProfileId: sv.vpnProfileId ?? null,
         // Absent in every save written before files-only servers existed, and
         // absent means an ordinary server.
         sftpOnly: sv.sftpOnly === true
@@ -2641,14 +2534,8 @@ export const useApp = create<AppState>((set, get) => ({
       databases: (data.databases ?? s.databases).map((d) => ({
         ...d,
         folderId: d.folderId ?? null,
-        sshServerId: d.sshServerId ?? null,
-        vpnProfileId: d.vpnProfileId ?? null
+        sshServerId: d.sshServerId ?? null
       })),
-      // Saves written before the VPN domain was real hold the old mock shape at
-      // this key — a record with `kind`/`rx`/`tx` and no `spec` at all. Dropping
-      // anything without a spec is cheaper than a migration and cannot leave a
-      // half-typed profile in a list every start/stop path dereferences.
-      vpns: (data.vpns ?? s.vpns).filter((v) => !!v && !!v.spec),
       // Narrowed like the rest: a blob is a file other things can write.
       // Clamped to the same range `setSidebarWidth` enforces, so a corrupt
       // number cannot leave the list either invisible or off the screen.
@@ -2712,7 +2599,6 @@ export const useApp = create<AppState>((set, get) => ({
 export const useWorkspaceServers = () => useApp(useShallow((s) => s.workspaceServers()))
 export const useWorkspaceFolders = (kind: FolderKind = 'server') =>
   useApp(useShallow((s) => s.workspaceFolders(kind)))
-export const useWorkspaceVpns = () => useApp(useShallow((s) => s.workspaceVpns()))
 export const useWorkspaceTunnels = () => useApp(useShallow((s) => s.workspaceTunnels()))
 export const useWorkspaceDatabases = () => useApp(useShallow((s) => s.workspaceDatabases()))
 export const useWorkspaceTabs = () => useApp(useShallow((s) => s.workspaceTabs()))

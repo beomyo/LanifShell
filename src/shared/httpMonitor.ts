@@ -1,7 +1,7 @@
 // External service checks: what a check is, and what its result means.
 //
 // Pure. The transport is `httpRequest`, which already knows about proxies, SSH
-// tunnels, VPN transports and TLS — this file only decides what "up" means and
+// tunnels and TLS — this file only decides what "up" means and
 // summarises a run of results, which is the part worth testing and the part
 // that would otherwise be scattered through a component.
 

@@ -64,8 +64,7 @@ export function refreshHeld(): void {
 const ARRIVED: Record<HeldRecord['kind'], MessageKey> = {
   server: 'store.addy.held.arrivedServer',
   database: 'store.addy.held.arrivedDatabase',
-  cicd: 'store.addy.held.arrivedCicd',
-  vpn: 'store.addy.held.arrivedVpn'
+  cicd: 'store.addy.held.arrivedCicd'
 }
 
 /** What a held record is waiting on, in one sentence a person can check. */

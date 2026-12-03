@@ -1,5 +1,4 @@
 import type { AccessGroup, AiCapability, PermissionValue, PolicyAssignment, SessionMode } from '../../shared/mcp'
-import type { VpnKind } from '../../shared/vpn'
 import { assessCommand, SUDO_REASON } from '../../shared/commandRisk'
 
 export interface Decision {
@@ -1842,8 +1841,8 @@ export function evaluateTunnelDefine(group: AccessGroup | null): Decision {
 // ALLOW meant "add servers without asking me"; it cannot be read as consent to
 // rewrite or delete the ones already there, and an upgrade must never turn the
 // first into the second in silence. So an `allow` is upgraded to `ask` here --
-// the same treatment `evaluateTunnelOpen` and `evaluateVpnControl` give the
-// acts that are bigger than the capability's plain reading.
+// the same treatment `evaluateTunnelOpen` gives the acts that are bigger than
+// the capability's plain reading.
 //
 // CHANGING IS IN HERE, NOT JUST DELETING, and the first cut of this had only
 // deleting. Rewriting a connection is the sharper of the two: deleting "Prod
@@ -1896,50 +1895,7 @@ export function evaluateWorkspaceWrite(group: AccessGroup | null, act: 'create' 
   }
 }
 
-// VPN kinds an AI agent may never run, whatever access group governs it.
-//
-// The same treatment as UNRESTRICTED_SHELL_PATTERNS above, for the same reason.
-// Every frp proxy makes a port on the user's own machine reachable from the frp
-// server, which is to say from the public internet. An approval prompt would
-// not help: "Start VPN office" is indistinguishable, to the person clicking it,
-// from consent to publish a port. So it is not expressed as a permission an
-// administrator could raise to 'allow' — it is refused here, in code, and the
-// user opens an frp profile themselves in LanifShell or it does not open.
-const AI_REFUSED_VPN_KINDS: ReadonlySet<VpnKind> = new Set<VpnKind>(['frp'])
-
-export function isVpnKindRefusedForAi(kind: VpnKind): boolean {
-  return AI_REFUSED_VPN_KINDS.has(kind)
-}
-
-// Starting a VPN is a bigger act than opening a tunnel: a tunnel binds one
-// port, a VPN changes which network everything downstream of it travels over.
-// So while Confirm risky actions is on it is not silent even for a group that
-// says 'allow', and a stop that would cut live sessions asks first.
-export function evaluateVpnControl(
-  group: AccessGroup | null,
-  action: 'start' | 'stop',
-  hasLiveDependents: boolean
-): Decision {
-  if (!group) return { decision: 'deny', reason: 'No AI access is assigned to this workspace.' }
-  const cap = evaluateCapability(group, 'vpnControl')
-  if (cap.decision === 'deny') return { decision: 'deny', reason: 'VPN control is denied for this access group.' }
-  if (action === 'start') {
-    return cap.decision === 'allow' && confirmsRisky(group)
-      ? {
-          decision: 'ask',
-          reason: `Starting a VPN changes where your traffic goes and requires approval (Confirm risky actions is on for ${group.name}).`
-        }
-      : cap
-  }
-  if (hasLiveDependents && cap.decision === 'allow' && confirmsRisky(group)) {
-    return { decision: 'ask', reason: 'Stopping this VPN will close sessions that depend on it.' }
-  }
-  return cap
-}
-
-// Starting a build is the same shape of act as starting a VPN, one step
-// further out. A VPN changes which network the user's own sessions travel
-// over; a run starts work on a third party's infrastructure, running a
+// Starting a build runs work on a third party's infrastructure, using a
 // definition LanifShell has never read, and LanifShell cannot stop it once the
 // provider has accepted it -- STOP ALL AI ACCESS does not reach a build
 // already running.
@@ -1979,7 +1935,6 @@ export const MUTATING_CAPABILITIES: ReadonlySet<AiCapability> = new Set<AiCapabi
   'sftpUpload',
   'sshTunnel',
   'manageServers',
-  'vpnControl',
   'containerControl',
   'ciTrigger'
 ])
@@ -1996,8 +1951,6 @@ export function evaluateAsEnforced(group: AccessGroup | null, capability: AiCapa
       return evaluateCiTrigger(group)
     case 'sshTunnel':
       return evaluateTunnelOpen(group)
-    case 'vpnControl':
-      return evaluateVpnControl(group, 'start', false)
     default:
       return evaluateCapability(group, capability)
   }

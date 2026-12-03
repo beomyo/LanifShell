@@ -517,8 +517,8 @@ function routeSuffix(hops: AgentHop[]): string {
  * Dial the server and hang up, and say what happened in a sentence with no
  * address in it.
  *
- * `sshTest` opens the real chain -- every hop, the VPN, the stored credentials
- * -- and closes it; it runs no command and reads nothing. What it returns on
+ * `sshTest` opens the real chain -- every hop and the stored credentials -- and
+ * closes it; it runs no command and reads nothing. What it returns on
  * failure is the driver's own text, which routinely contains the host
  * (`connect ECONNREFUSED 10.21.15.7:22`). That text never leaves this function:
  * it is classified and discarded, and the sentence is written from the fault.
@@ -703,8 +703,8 @@ function serverCheck(
 
 /**
  * The same for an act on a WORKSPACE: something with no server of its own for
- * the per-server layer to look at (a database, a tunnel, a VPN, a CI
- * connection, a server that does not exist yet). `protectServerId` is the
+ * the per-server layer to look at (a database, a tunnel, a CI connection, a
+ * server that does not exist yet). `protectServerId` is the
  * server the act rides on, when there is one -- a tunnel's carrier -- so that
  * marking that server Protected caps it too.
  */
@@ -721,7 +721,7 @@ function workspaceCheck(
   const grant = sessionGroupFor(session)
   if (!grant) return NO_GROUP
   // resolveRestriction, never resolveGroupId: the latter reads an explicit No
-  // AI Access as "no assignment", and the database, tunnel and VPN tools used
+  // AI Access as "no assignment", and the database and tunnel tools used
   // it -- so a workspace somebody had deliberately shut stayed open to them.
   const found = resolveRestriction(listAssignments(), '', workspaceId)
   if (found.kind === 'no-ai-access') return NO_AI_ACCESS
@@ -775,11 +775,11 @@ function effectiveWorkspaceCapability(
 /**
  * Which of the session's workspaces a LIST of workspace-level things may show.
  *
- * The list tools for databases and VPNs used to check nothing, so a workspace
- * whose group denied databaseAccess still disclosed every database name in it
- * -- while list_servers, list_tunnels and list_ci_connections each filtered on
+ * The list tools for databases used to check nothing, so a workspace whose
+ * group denied databaseAccess still disclosed every database name in it --
+ * while list_servers, list_tunnels and list_ci_connections each filtered on
  * their own capability. Listing is a read, so it is evaluated as one: a
- * read-only profile must not hide the VPNs it is only refusing to START.
+ * read-only profile must not hide the rows it is only refusing to change.
  */
 function workspacesThatMayList(session: McpAgentSession, capability: AiCapability): Set<string> {
   return new Set(
@@ -1574,7 +1574,7 @@ Addressing
 - Saved databases are a THIRD name space, addressed by the friendly name list_databases
   returns. You never see a host, port or credential for one. add_database, update_database
   and remove_database edit LanifShell's saved connections, not anything on the database server;
-  test_database connects and hangs up. None of them can choose a VPN.
+  test_database connects and hangs up. None of them can choose a network route.
 - A JUMP HOST is named the same way. add_server and update_server take jumpHosts as friendly
   names of servers that already exist, and each hop authenticates with that server's own stored
   credential. You cannot describe a bastion LanifShell has not been told about, and you do not
@@ -1639,9 +1639,6 @@ Not available
   on every call; pod_command runs one command inside a container, checked like execute_command.
   Prefer them over kubectl through execute_command. Nothing applies, edits, scales or deletes a
   Kubernetes object, switches the kubeconfig's current context, or follows a log.
-- No tool creates, edits or deletes a VPN profile. A VPN decides which network everything after
-  it travels over, so you may start or stop one the user wrote and you can never author one.
-  There is no add_vpn or edit_vpn to look for.
 - No tool creates, edits or deletes a CI/CD connection. You cannot change where one points, what
   credential it uses, or add one of your own — a human does that in LanifShell. There is no
   add_ci_connection to look for.
@@ -3836,7 +3833,7 @@ function normaliseCloudTarget(raw: unknown): CloudTarget | { error: string } {
       // A failure does NOT undo the add. The renderer already rolls back the
       // one failure where a half-record is useless -- the keychain refusing the
       // credential -- and this is a different thing: a saved connection to a
-      // host that is down, or behind a VPN that is not up, is a correct record
+      // host that is down, or behind a tunnel that is not up, is a correct record
       // of a real machine. Deleting it would also throw away an approval the
       // user has just given, and make them grant it again to retry.
       const created = result.serverId ? getCachedServer(result.serverId) : null
@@ -6851,7 +6848,7 @@ function normaliseCloudTarget(raw: unknown): CloudTarget | { error: string } {
   // openWorldHint is true on all eight, and it is the only place on this bridge
   // where it is true of a tool that is not a shell or a SQL statement. Every
   // other tool acts on something LanifShell models: a server it holds the record
-  // for, a tunnel the user defined, a VPN profile that already exists. These
+  // for, a tunnel the user defined, a CI connection that already exists. These
   // reach a third party the user does not administer, whose behaviour LanifShell
   // has never read and cannot predict.
 
@@ -7720,8 +7717,7 @@ const PARTLY_ASKS: ReadonlySet<AiCapability> = new Set<AiCapability>([
   'terminal',
   'sudo',
   'databaseAccess',
-  'manageServers',
-  'vpnControl'
+  'manageServers'
 ])
 export function explainSessionAccess(sessionId: string, serverId: string | null): CapabilityExplanation[] | null {
   const session = getSession(sessionId)

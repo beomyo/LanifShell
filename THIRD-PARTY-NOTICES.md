@@ -8,9 +8,8 @@ requirements of those licenses.
 No third-party source code is vendored or copied into this repository. Most of
 what is listed below is consumed as a normal npm package dependency,
 unmodified. The exceptions are the components under **Bundled binaries**: they
-are compiled from pinned upstream source at build time (or, for Wintun,
-downloaded from the vendor and verified against a pinned hash) and shipped
-inside the installer, so they are distributed rather than merely depended on.
+are compiled from pinned upstream source at build time and shipped inside the
+installer, so they are distributed rather than merely depended on.
 Licenses for everything listed here are unmodified and are not affected by
 LanifShell's own license.
 
@@ -21,11 +20,6 @@ binaries**, because that section is about provenance — code this repository's
 own `scripts/` compile or fetch — and these arrive from the registry like any
 other dependency. They are called out under **Key runtime dependencies** so
 that "merely depended on" is not read as "not distributed".
-
-**One shipped component is not open source.** `wintun.dll` is proprietary. It is
-the only one, it is Windows-only, and it is described in full below rather than
-left to a table — LanifShell is presented as open-source software and that
-claim should not have an unmentioned exception behind it.
 
 This list was generated from the resolved dependency tree recorded in
 `package-lock.json`, not by inspection of `package.json` alone, so it also
@@ -40,119 +34,16 @@ Built or fetched by the scripts in `scripts/`, verified against
 
 | Component | Version | License | Platforms | Source |
 |---|---|---|---|---|
-| `lanifshell-netd` | in-tree | MIT | all | `sidecar/netd/` in this repository |
-| `wireguard-go` (linked into `lanifshell-netd`) | pinned in `sidecar/netd/go.mod` | MIT | all | `golang.zx2c4.com/wireguard` |
-| gVisor `netstack` (linked into `lanifshell-netd`) | pinned in `sidecar/netd/go.mod` | Apache-2.0 | all | `gvisor.dev/gvisor` |
-| `goproxy` (linked into `lanifshell-netd`) | pinned in `sidecar/netd/go.mod` | BSD-3-Clause | all | `github.com/elazarl/goproxy` |
-| `tsnet` / Tailscale (linked into `lanifshell-netd`) | pinned in `sidecar/netd/go.mod` | BSD-3-Clause | all | `tailscale.com` |
-| `ngrok-go` (linked into `lanifshell-netd`) | pinned in `sidecar/netd/go.mod` | MIT | all | `golang.ngrok.com/ngrok/v2` |
-| `openvpn` | v2.6.22 | **GPL-2.0** with OpenSSL exception | macOS, Linux | `github.com/OpenVPN/openvpn` |
-| OpenSSL (statically linked into `openvpn`) | 3.5.8 | Apache-2.0 | macOS, Linux | `github.com/openssl/openssl` |
-| `wintun.dll` | 0.14.1 | **Proprietary** — see below | Windows | `wintun.net/builds` (prebuilt, unmodified) |
+| `lanifshell-addyd` | in-tree | MIT | all | `sidecar/addyd/` in this repository |
 
-frp is not bundled: LanifShell drives an `frpc` the user installs themselves.
-
-Each bundled component's licence text ships inside the app: OpenVPN and the
-OpenSSL it links in `resources/licenses/openvpn/`, Wintun in
-`resources/licenses/wintun/`.
-
-### OpenVPN is bundled on macOS and Linux, and it is GPL-2.0
-
-`scripts/build-openvpn.sh` compiles OpenVPN 2.6.22 from the pinned upstream tag
-and ships the result inside the installer. Two things follow from that, and
-neither is optional.
-
-**LanifShell stays MIT.** OpenVPN 2.x is GPL-2.0 (with an OpenSSL linking
-exception, which is what makes the static OpenSSL link lawful). LanifShell does
-not link against OpenVPN: it starts `openvpn` as a *separate process* and
-drives it over OpenVPN's own management socket — separate address space, no
-shared symbols, a documented control protocol. That is GPL-2.0 §2 "mere
-aggregation" — two programs on one medium, not one combined work — so the GPL
-does not reach LanifShell's own source.
-
-**LanifShell owes you the source.** What bundling *does* create is the GPL-2.0
-§3 obligation that falls on anyone who distributes GPL binaries. It is
-discharged by publication, not by an offer: every LanifShell release that
-contains an OpenVPN binary also carries `openvpn-<version>-source.tar.gz` as a
-release asset — a `git archive` of the exact commit that was compiled, with its
-SHA-256 in the release's checksum table. `scripts/build-openvpn.sh` in this
-repository is the recipe that turns that source into the shipped binary, and it
-pins the tag, the commit hash, the OpenSSL version and the OpenSSL tarball
-hash. Nothing about the build depends on what happened to be installed on the
-machine that ran it.
-
-The build switches off `--enable-plugins`, `--enable-lzo`, `--enable-lz4`,
-`--enable-pkcs11` and `--enable-dco`. Removing plugin support is a security
-decision as much as a size one: LanifShell already rejects `plugin` directives
-when importing a `.ovpn`, and a binary that cannot load a plugin cannot be
-talked into loading one.
-
-**Windows is the exception, and still needs an install.** OpenVPN on Windows
-needs a tun adapter driver, and neither of the two available drivers can be
-provided by copying a file. `tap-windows6` is a kernel driver with its own
-installer. Wintun would seem to be the way out — LanifShell does bundle
-`wintun.dll` — but `openvpn.exe` never loads it: it opens an adapter that
-already exists (`at_least_one_tap_win` in `tun.c`) and has no code path that
-calls `WintunCreateAdapter`, which is the only way an adapter, and Wintun's
-driver, come into being. So on Windows LanifShell still drives an OpenVPN the
-user installed, whose installer brings the driver — and the Interactive
-Service, which removes the elevation prompt on every connect.
-
-**Bundling removes the install, not the administrator prompt.** OpenVPN has no
-userspace mode: it needs a TUN device, so it needs elevation, and LanifShell
-still asks on every connect. That was true before this change and is true
-after it.
-
-**If you repackage LanifShell** — an AppImage, a Flatpak, a Homebrew cask, a
-distro package — the GPL-2.0 §3 obligation for the OpenVPN binary inside it
-travels with your package and lands on **you**. The source archive on the
-matching LanifShell release is what you need to redistribute alongside it.
-
-### Wintun is bundled on Windows, and it is **not open source**
-
-This is the one component in LanifShell that is proprietary software, and it is
-stated here in the open rather than filed in a table.
-
-`wintun.dll` is the userspace half of the Wintun network adapter driver.
-Windows **system mode** — WireGuard with a real network interface — cannot work
-without it. Wintun's *source* is GPL-2.0, but the prebuilt DLLs published at
-wintun.net are not: they carry a separate **"Prebuilt Binaries License"** from
-WireGuard LLC, which is proprietary and is the only terms under which
-redistribution is permitted at all. The full text ships in the app at
-`resources/licenses/wintun/LICENSE.txt`.
-
-Redistribution is permitted here because clause 3(d) allows it "insofar as the
-Software is distributed alongside other software that uses the Software only
-via the Permitted API" — the interfaces declared in `wintun.h`. LanifShell's
-sidecar uses exactly that API, through `golang.zx2c4.com/wintun`, and nothing
-else. The conditions that come with it are honoured as follows:
-
-- **Unmodified.** `scripts/fetch-wintun.sh` copies `wintun.dll` straight out of
-  the official signed ZIP. It is never rebuilt, repacked, stripped or re-signed
-  (clause 3(a)).
-- **Nothing extracted from it.** The DLL carries Wintun's kernel driver inside
-  it and installs it itself on first use. LanifShell does not unpack that
-  (clause 3(a)).
-- **Its notices travel with it.** `LICENSE.txt` is copied into
-  `resources/licenses/wintun/` and ships in the installer (clause 3(c)).
-- **No endorsement is implied.** LanifShell is not affiliated with, and not
-  endorsed by, WireGuard LLC or the Wintun project (clause 3(e)).
-
-The ZIP is pinned by SHA-256 (`07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51`
-for 0.14.1) and verified on every build, because HTTPS authenticates the host
-and says nothing about the bytes.
-
-**If a proprietary component in the installer is not acceptable to you**, the
-DLL is only reached by WireGuard *system* mode on Windows. Userspace mode — the
-default, on every platform — never loads it, and deleting
-`resources/bin/win32-*/wintun.dll` from a build removes it entirely at the cost
-of that one feature.
+Each bundled component's licence text ships inside the app, in
+`resources/licenses/lanifshell-addyd/`.
 
 ### Trademarks
 
-WireGuard is a registered trademark of Jason A. Donenfeld. OpenVPN is a
-registered trademark of OpenVPN Inc. LanifShell is not affiliated with or
-endorsed by either project, nor by fatedier and the frp contributors.
+Names of third-party projects mentioned in this repository are the trademarks
+of their respective owners. LanifShell is not affiliated with or endorsed by
+any of them.
 
 ## Key runtime dependencies
 
@@ -253,8 +144,7 @@ do — it is listed as its own category only because restating it as plain MIT
 would misdescribe what upstream actually published.
 
 That statement is about the **npm tree only**. It is not a statement about the
-installer, which also contains a GPL-2.0 program (`openvpn`) and a proprietary
-library (`wintun.dll`) — both described under **Bundled binaries** above.
+installer, whose bundled binary is described under **Bundled binaries** above.
 
 The count includes one `@lydell/node-pty-<platform>-<arch>` sibling. Six of them
 exist upstream, each declaring `os` and `cpu`, so `npm ci` installs only the one
@@ -576,11 +466,9 @@ the licence position.
   either licence. Both are permissive; it is listed as its own category for
   the same reason as the IronRDP packages above.
 - **No GPL, LGPL, AGPL, or SSPL dependencies** were found in the production
-  dependency tree. The bundled `openvpn` binary is GPL-2.0 and is not an npm
-  dependency; see **Bundled binaries** for how that obligation is met.
+  dependency tree, and none is bundled.
 - **No proprietary or "custom" licenses** were found; every package resolves
-  to a standard SPDX identifier. The bundled `wintun.dll` is proprietary and,
-  likewise, is not an npm dependency; see **Bundled binaries**.
+  to a standard SPDX identifier.
 - **No dependency had an unverifiable or missing license field** in the
   production tree audited above.
 - This file was generated from `package-lock.json`: every package entry not

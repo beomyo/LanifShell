@@ -57,7 +57,7 @@ export interface VaultState {
    * distinction does not exist: either the plaintext is in this store or it is
    * not, and while secured it must not be. Every consumer of this flag
    * (`Sidebar`, `AddServerModal`, `AddDatabaseModal`, `BackupDestinations`,
-   * `NgrokSetup`, `Settings`) is asking the viewing question, so they all keep
+   * `Settings`) is asking the viewing question, so they all keep
    * reading it unchanged.
    */
   unlocked: boolean

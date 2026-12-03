@@ -6,7 +6,7 @@ Free, open-source SSH client, SFTP browser, SSH tunnel manager, multi-engine dat
 
 - **SSH client** — tabbed terminal (xterm.js) with WebGL rendering, profiles, jump hosts, agent forwarding, port forwarding, runbooks and command-risk approval gates.
 - **SFTP browser** — file transfer with drift detection, mounts and remote text editing.
-- **Tunnels & networking** — local/remote/dynamic tunnels, SOCKS5 proxy, bundled `netd` sidecar and a WireGuard/Wintun-based VPN engine.
+- **Tunnels & networking** — local/remote/dynamic forwarding and a SOCKS5 proxy.
 - **Database GUI** — PostgreSQL, MySQL, MongoDB, Redis, ClickHouse, SQL Server and HTTP/GraphQL clients.
 - **Secrets vault** — encrypted credential store with hardware-backed biometrics, credential proxies and an audit log.
 - **Operations tools** — Docker/compose, Kubernetes (nodes, HPA, PDB, PV, crash-loop and stale-resource views), systemd timers, cron editing, host health and posture checks, fleet monitoring and CI/CD helpers.
@@ -43,12 +43,12 @@ src/main        Electron main process (services, sidecars, IPC handlers)
 src/preload     Context-isolated preload bridge
 src/renderer    React 19 UI
 src/shared      Platform-neutral logic and models shared by all processes
-scripts/        Binary build helpers (netd, addyd, frpc, OpenVPN, Wintun)
-resources/bin   Tunnel and VPN engine binaries, fetched by hash (see manifest.json)
+scripts/        Binary build helpers (addyd)
+resources/bin   Bundled helper binaries, verified by hash (see manifest.json)
 patches/        patch-package patches
 ```
 
-Tunnel engines and native helpers are not committed; `resources/bin/manifest.json` records the SHA-256 and version of each binary a clone is expected to provide.
+Bundled helpers are not committed; `resources/bin/manifest.json` records the SHA-256 and version of each binary a clone is expected to provide.
 
 ## License
 

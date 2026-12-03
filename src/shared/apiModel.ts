@@ -52,8 +52,7 @@ export interface MultipartRow extends Row {
 export type Route =
   | { kind: 'direct' }
   | { kind: 'server'; serverId: Id }
-  | { kind: 'vpn'; vpnProfileId: Id }
-export type RouteKey = 'direct' | `server:${string}` | `vpn:${string}`
+export type RouteKey = 'direct' | `server:${string}`
 
 interface RequestCommon {
   id: Id
@@ -117,7 +116,6 @@ export interface ApiCollectionV2 {
   auth: Exclude<Auth, { type: 'inherit' }>
   /** The collection route. Keeps v1's name so older synced builds still read it. */
   viaServerId: Id | null
-  vpnProfileId?: Id | null
   insecureTls: boolean
   caPem?: string
   timeoutMs?: number
@@ -276,7 +274,7 @@ export const COLLECTION_GONE_SERVER_ID = ''
 
 /** The cookie-jar and cache key for a route. */
 export function routeKeyOf(route: Route): RouteKey {
-  return route.kind === 'server' ? `server:${route.serverId}` : route.kind === 'vpn' ? `vpn:${route.vpnProfileId}` : 'direct'
+  return route.kind === 'server' ? `server:${route.serverId}` : 'direct'
 }
 
 export function isValidId(id: unknown): id is Id {

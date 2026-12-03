@@ -8,7 +8,7 @@
 //
 // The division of labour is the point. An adapter knows the provider's URL
 // shapes and JSON; it never sees a secret, never sees a server record and
-// never learns that SSH or VPNs exist. Everything in this file is the reason
+// never learns that SSH exists. Everything in this file is the reason
 // it can stay that way, which is also why this file is main-only and why the
 // module's `MODULE_FILES` entry will omit it (see §3 of the plan: `inventory`
 // omits `hostFacts.ts` for the same reason).
@@ -107,13 +107,9 @@ export function authHeaders(connection: CicdConnection, secret: string): Record<
 /**
  * The connection's route, as the transport's `via`.
  *
- * Three of the four routes in §5.1's table need no code at all: `direct` covers
- * SaaS and anything behind a tunnel the user opened themselves, and `server`
- * hands `acquire()` the whole saved chain — jump hops, the server's own VPN
- * profile, the first-hop rewrite, the system-mode fallback. `vpn` is the one
- * genuine gap: a GitLab on a VPN subnet with no server in front of it, which a
- * userspace tunnel's local-listeners-only model puts out of reach of a plain
- * `net.connect`.
+ * Two routes, and neither needs much: `direct` covers SaaS and anything behind
+ * a tunnel the user opened themselves, and `server` hands `acquire()` the whole
+ * saved chain — jump hops, the first-hop rewrite, the system-mode fallback.
  */
 export function viaForConnection(
   connection: CicdConnection,
@@ -122,8 +118,6 @@ export function viaForConnection(
   const route = connection.route
   switch (route.kind) {
     case 'direct':
-      return { kind: 'direct' }
-    case 'vpn':
       return { kind: 'direct' }
     case 'server': {
       const server = lookupServer(route.serverId)

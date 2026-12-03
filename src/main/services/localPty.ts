@@ -210,8 +210,8 @@ export function outputPipe(
  *
  * A plain object spread cannot do this: JavaScript object keys are
  * case-sensitive and Windows environment variables are not. A machine that
- * already has `Http_Proxy` set — a VPN client, a corporate login script, an
- * earlier version of any proxy tool — ends up with BOTH that and our
+ * already has `Http_Proxy` set — a corporate login script, an earlier version
+ * of any proxy tool — ends up with BOTH that and our
  * `HTTP_PROXY` in the block CreateProcess builds, and Windows answers
  * GetEnvironmentVariable with a case-insensitive scan that returns whichever
  * it meets first. The base layer is spread first, so the one it meets first is

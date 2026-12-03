@@ -19,9 +19,8 @@ export interface LocalShell {
   id: string
   label: string
   kind: LocalShellKind
-  // Absolute. Never a bare name resolved from PATH — same reasoning as
-  // src/main/services/vpn/binaries.ts: on Windows the PATH search is the
-  // vulnerability.
+  // Absolute. Never a bare name resolved from PATH: on Windows the PATH search
+  // is the vulnerability.
   path: string
   args: string[]
   // Merged over the sanitised parent environment, never replacing it.

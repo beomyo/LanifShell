@@ -208,10 +208,9 @@ interface Tunnel {
 /**
  * Start `gcloud compute start-iap-tunnel` and wait for it to name its port.
  *
- * Long-running, and deliberately NOT put under the VPN supervisor: that exists
- * to keep an engine alive across crashes with backoff and restart policy, and
- * this process must do the opposite - die with the connection it serves. A
- * restart would silently rebind a different port that nothing is dialling.
+ * Long-running, and deliberately not supervised: it must die with the
+ * connection it serves. A restart would silently rebind a different port that
+ * nothing is dialling.
  */
 async function startIapTunnel(target: GcpTarget): Promise<Tunnel> {
   const detected = await detectProvider('gcp')

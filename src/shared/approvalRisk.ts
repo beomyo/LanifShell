@@ -248,12 +248,6 @@ export function riskReasons(s: ApprovalSubject): string[] {
             ? st('shared.approvalRisk.reason.tunnelOpen')
             : st('shared.approvalRisk.reason.tunnelClose')
     )
-  if (s.capability === 'vpnControl')
-    out.push(
-      starts
-        ? st('shared.approvalRisk.reason.vpnStart')
-        : st('shared.approvalRisk.reason.vpnStop')
-    )
   // Same problem, same fix: this capability grew two verbs that destroy or
   // rewrite rather than add, and a single sentence about "writes ... and stores
   // a credential" describes none of what a removal does.
@@ -614,13 +608,6 @@ export function describeConsequence(s: ApprovalSubject): Consequence {
               : st('shared.approvalRisk.consequence.tunnelClose'),
         known: true
       }
-    case 'vpnControl':
-      return {
-        text: starts
-          ? st('shared.approvalRisk.consequence.vpnStart')
-          : st('shared.approvalRisk.consequence.vpnStop'),
-        known: true
-      }
     case 'manageServers': {
       if (s.structural) return { text: structuralCopy(s.structural).consequence, known: true }
       return {
@@ -637,8 +624,7 @@ export function describeConsequence(s: ApprovalSubject): Consequence {
         text: st('shared.approvalRisk.consequence.viewServer', { host }),
         known: true
       }
-    // The host IS named here, unlike vpnControl and manageServers above. A VPN
-    // profile's name adds nothing to "your traffic moves"; which CI server a
+    // The host IS named here, unlike manageServers above. Which CI server a
     // build starts on is most of the blast radius, because that is the estate
     // it can reach and the credentials it runs with.
     //

@@ -102,9 +102,9 @@ const script = (withSleep: boolean): string => [
   // host this app is for.
   //
   // A physical interface is the one with a backing device in sysfs. veth,
-  // bridges, flannel, and both VPN tunnel types have none — and the tunnels
-  // are right to be excluded too, since their traffic also leaves through the
-  // wire encrypted and would otherwise be counted twice.
+  // bridges and flannel have none — and overlay adapters are right to be
+  // excluded too, since their traffic also leaves through the wire encrypted
+  // and would otherwise be counted twice.
   'echo __PHYS__',
   'for i in /sys/class/net/*; do [ -e "$i/device" ] && basename "$i"; done 2>/dev/null',
   'echo __UP__',

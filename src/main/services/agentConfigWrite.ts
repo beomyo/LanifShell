@@ -102,8 +102,8 @@ export interface AgentServerPatch {
  *  `host` is only ever a display host: for a connection-string entry main has
  *  already reduced the string to `displayHostFromUri`, because the string
  *  itself usually carries a password and belongs in `AgentDatabaseSecret`, never
- *  in the record. There is no VPN field: an agent does not choose which network
- *  anything travels over (see the VPN rule in mcpServer INSTRUCTIONS). */
+ *  in the record. Nothing in this shape decides which network the connection
+ *  travels over: an agent does not choose that. */
 export interface AgentDatabaseFields {
   name: string
   kind: DbKind

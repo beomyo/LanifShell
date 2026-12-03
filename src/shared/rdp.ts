@@ -2,7 +2,7 @@
 //
 // Why RDP is a property of a saved `Server` rather than a record of its own:
 // the thing being connected to is a machine the user has already described --
-// it has a host, a workspace, a folder, a route through a bastion, maybe a VPN.
+// it has a host, a workspace, a folder and a route through a bastion.
 // A second record type would restate all of that and then disagree with it. So
 // a server that speaks RDP carries `rdp`, the same way a files-only account
 // carries `sftpOnly`, and everything that resolves a host keeps working.

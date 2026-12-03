@@ -529,9 +529,8 @@ export async function getLog(
 /**
  * Drop the vault entry a deleted connection owned.
  *
- * Same shape as `deleteVpnSecrets`: read, filter, save. An id that is not
- * there is not an error — a delete that raced a delete is the normal way this
- * gets called twice.
+ * Read, filter, save. An id that is not there is not an error — a delete that
+ * raced a delete is the normal way this gets called twice.
  */
 export async function deleteSecrets(vaultEntryId: string): Promise<void> {
   if (!vaultEntryId) return

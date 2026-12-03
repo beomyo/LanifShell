@@ -6,7 +6,7 @@ import { useVaultPrompt } from '../store/vaultPrompt'
 const VAULT_LOCKED = 'LANIFSHELL_VAULT_LOCKED'
 
 /** The same condition, spelled as a code on a result object rather than thrown.
- *  Mirrors the `'vault-locked'` member of VpnErrorCode in shared/vpn.ts. */
+ *  Mirrors the `'vault-locked'` member of the shared transport error codes. */
 const VAULT_LOCKED_CODE = 'vault-locked'
 
 const hasMarker = (v: unknown): boolean => typeof v === 'string' && v.includes(VAULT_LOCKED)
@@ -18,8 +18,8 @@ const hasMarker = (v: unknown): boolean => typeof v === 'string' && v.includes(V
  * same thing to the person looking at the screen:
  *
  *  - a rejection whose message still carries the marker (SSH, SFTP, database);
- *  - a *resolved* result carrying `errorCode: 'vault-locked'` (VPN start, VPN
- *    import), because those paths report failure rather than throwing.
+ *  - a *resolved* result carrying `errorCode: 'vault-locked'` (database
+ *    connections), because those paths report failure rather than throwing.
  *
  * Recognising only the first meant every caller on the second shape had to
  * hand-roll the prompt, or — more often — silently did nothing and left the
@@ -70,8 +70,8 @@ function scan(v: unknown, depth: number, budget = { n: MAX_NODES }): boolean {
 
   if (Array.isArray(v)) return v.some((x) => scan(x, depth + 1, budget))
 
-  // `errorCode` is the shared result shape; `code` is what a VpnError carries
-  // when one survives structured-cloning intact. Both are exact values rather
+  // `errorCode` is the shared result shape; `code` is what an error object
+  // carries when one survives structured-cloning intact. Both are exact values rather
   // than marker text, so they are checked before the generic walk.
   const o = v as { errorCode?: unknown; code?: unknown }
   if (o.errorCode === VAULT_LOCKED_CODE || o.code === VAULT_LOCKED_CODE) return true

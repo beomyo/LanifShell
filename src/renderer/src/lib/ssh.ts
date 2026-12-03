@@ -35,14 +35,13 @@ export function sshHopsFor(server: Server): (SshHop & { serverId?: string })[] {
  *
  * That is exactly what shipped in v0.27.0. The fix there wrapped the four
  * on-demand handlers (fleet:storage / kernel / timer / security-list) in
- * resolveChainSecrets + withVpnTransport, which fixed the CREDENTIAL and VPN
- * halves and left the chain broken, because the shape crossing the bridge was
- * still a Server. The `route` -> `hops` rename is the whole bug; this function
- * is the one place that performs it.
+ * resolveChainSecrets, which fixed the CREDENTIAL half and left the chain
+ * broken, because the shape crossing the bridge was still a Server. The
+ * `route` -> `hops` rename is the whole bug; this function is the one place
+ * that performs it.
  *
- * withVpnTransport fills `vpnProfileId` and `serverName` in main from the
- * saved record keyed on serverId, so nothing here needs to carry them — main
- * deliberately does not trust a caller for the VPN profile.
+ * Main fills `serverName` from the saved record keyed on serverId, so nothing
+ * here needs to carry it.
  */
 export function sshTargetFor(server: Server): SshHop & { serverId: string; hops: SshHop[] } {
   return {

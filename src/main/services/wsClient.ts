@@ -43,7 +43,7 @@ import {
  * overriding it to return the raw transport sent every wss:// handshake to
  * port 443 in plaintext. The URL stays `wss://`, so `ws` still builds `Host`
  * and the request the same way; SNI comes from the target hostname, never the
- * loopback a VPN forward or SSH channel happens to land on.
+ * loopback an SSH channel happens to land on.
  *
  * ── Lifetime ───────────────────────────────────────────────────────────────
  *
@@ -184,7 +184,7 @@ export async function wsOpen(
       : asSocket(transport.transport)
 
     // The agent's `createConnection` is what Node calls for a socket, so this
-    // is how the handshake travels over an SSH channel or VPN forward. The
+    // is how the handshake travels over an SSH channel. The
     // socket is already encrypted for wss; the agent is `https` only because
     // `https.request` refuses an agent of the other protocol.
     const agent = target.tls ? new https.Agent() : new http.Agent()

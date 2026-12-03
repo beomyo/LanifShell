@@ -22,10 +22,9 @@ export function withCloudTransport<
 /**
  * Credentials and the cloud target, resolved for one SSH target.
  *
- * This used to live in `services/vpn/transport.ts` and also annotated a VPN
- * profile. VPN support is gone, so what remains is the two halves every SSH
- * path needs: credentials merged from the encrypted store, and the cloud
- * annotation that lets a provider-brokered host be dialled.
+ * The two halves every SSH path needs: credentials merged from the encrypted
+ * store, and the cloud annotation that lets a provider-brokered host be
+ * dialled.
  */
 export function preparedSshTarget<
   T extends SshHop & { serverId?: string; hops?: SshHop[]; cloudTarget?: CloudTarget }

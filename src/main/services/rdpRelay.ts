@@ -707,26 +707,20 @@ interface Handshake {
  */
 interface Dialled {
   stream: Duplex
-  /** Closes the SSH chain or VPN forward beneath the stream. A no-op for a direct dial. */
+  /** Closes the SSH chain beneath the stream. A no-op for a direct dial. */
   close: () => void
 }
 
 /**
  * Reach `host:port` the way this server is reachable.
  *
- * Three cases, in the order they are tried:
+ * Two cases, in the order they are tried:
  *
  *  - **Through a jump route.** The SSH chain is built to end at the LAST HOP,
  *    not at the server: the target is a Windows box that usually runs no sshd
  *    at all, so the connection is forwarded to it *from* the bastion. Building
  *    the chain all the way to the server would require SSH on the very machine
  *    the user is opening a desktop on.
- *  - **Through a VPN with no route.** A userspace WireGuard profile carries
- *    traffic through this app's own netd rather than the OS routing table, so a
- *    direct dial would miss the tunnel entirely and connect to whatever else
- *    answers on that address. `vpnOpenForward` gives a loopback port that is
- *    genuinely inside it. System mode has a real route and reports
- *    `unsupported`, which is the signal to dial directly after all.
  *  - **Directly.**
  */
 async function dialTarget(server: CachedServer, host: string, port: number): Promise<Dialled> {
@@ -776,10 +770,6 @@ async function dialThroughRoute(
   const cfg = resolveChainSecrets({
     ...last,
     hops: route.slice(0, -1),
-    // Carried so the chain's FIRST hop is itself reached through the VPN when
-    // the server has one. The RDP host beyond the bastion needs nothing more:
-    // it is reached from inside the chain.
-    vpnProfileId: server.vpnProfileId ?? undefined,
     serverId: last.serverId,
     serverName: server.name
   })
@@ -788,7 +778,7 @@ async function dialThroughRoute(
   let chainClosed = false
   const closeChain = (): void => {
     // Idempotent: the session's teardown and the failure path below can both
-    // reach it, and a VPN forward's close is not guaranteed to tolerate twice.
+    // reach it, and a transport's close is not guaranteed to tolerate twice.
     if (chainClosed) return
     chainClosed = true
     // Innermost first: ending an outer client tears down the channel the inner
@@ -803,7 +793,7 @@ async function dialThroughRoute(
         /* already gone */
       }
     }
-    // After the clients, not before: this releases the VPN forward the whole
+    // After the clients, not before: this releases the transport the whole
     // chain is riding, and pulling it out from under a client still shutting
     // down is what makes a clean close look like a transport error.
     try {
@@ -945,7 +935,7 @@ function performHandshake(
     // the Readable had buffered when the listener attached, which can be less
     // than one Confirm or more.
     //
-    // Split is not exotic: an MSS clamp on a VPN, a re-segmenting proxy, a
+    // Split is not exotic: an MSS clamp on a tunnel, a re-segmenting proxy, a
     // retransmit, or a server that writes the TPKT header and body separately
     // with TCP_NODELAY set. The jump-host path is likelier still, because an
     // ssh2 channel emits one event per SSH_MSG_CHANNEL_DATA and the bastion
@@ -1154,7 +1144,7 @@ function relay(ws: WebSocket, tlsSocket: TLSSocket, closeTransport: () => void):
     // is generation-scoped, because a newer relay owns that number now.
     if (gen === generation) sessions = Math.max(0, sessions - 1)
     if (!tlsSocket.destroyed) tlsSocket.destroy()
-    // The SSH chain or VPN forward beneath the TLS session. Destroying only the
+    // The SSH chain beneath the TLS session. Destroying only the
     // TLS socket would leave a bastion connection open per closed desktop.
     closeTransport()
     if (ws.readyState === ws.OPEN) ws.close()

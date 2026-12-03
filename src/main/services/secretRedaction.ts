@@ -106,75 +106,13 @@ const PATTERN_RULES: { regex: RegExp; replace: (m: string[]) => string }[] = [
     regex: /\b([a-z][a-z0-9+.-]*:\/\/[^:/\s]+:)([^@/\s]+)(@)/gi,
     replace: (m) => `${m[1]}${PLACEHOLDER}${m[3]}`
   },
-  // --- VPN engine output -------------------------------------------------
-  //
-  // A WireGuard key is 32 bytes, so base64 of one is 44 chars with a fixed
-  // final alphabet. Private, public and preshared keys are indistinguishable
-  // by shape, so the public key is redacted too. That is the right trade: a
-  // redacted public key costs a support ticket, a leaked private key costs the
-  // tunnel. The UI must therefore show a public key from the profile model,
-  // never scraped back out of a log.
-  //
-  // The trailing \B is what keeps this off ordinary base64: a longer blob's
-  // only '=' is its own terminator, and the char before the 44-char window is
-  // then a word char, so neither boundary holds.
-  // WireGuard keys: 44 base64 characters, the 43rd constrained.
-  //
-  // Two things here are easy to get wrong and both leak a private key.
-  //
-  // The trailing `048`: the 43rd character encodes only the low nibble of the
-  // last byte shifted left by two, so it is one of `AEIMQUYcgkosw048`. The
-  // first thirteen are letters and the last three digits, so the digits get
-  // dropped — which lets 19% of real keys through.
-  //
-  // The boundaries: `\b` does not work here. A base64 key can begin with `+`
-  // or `/`, which are not word characters, so after a space there is no word
-  // boundary and the match fails — silently, for 2 keys in 64. Anchoring on
-  // "not preceded/followed by another base64 character" is what actually
-  // expresses the intent, and it still declines to bite a 44-character window
-  // inside a longer blob.
-  {
-    regex: /(?<![A-Za-z0-9+/=])[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=(?![A-Za-z0-9+/=])/g,
-    replace: () => PLACEHOLDER
-  },
-  // The same keys in the hex form wireguard-go's UAPI speaks on its socket.
-  {
-    regex: /\b((?:private|preshared)_key)=[0-9a-f]{64}\b/gi,
-    replace: (m) => `${m[1]}=${PLACEHOLDER}`
-  },
-  // OpenVPN static-challenge response: base64(password) and base64(otp) in one
-  // token. It carries the password itself, not just the one-time code.
-  { regex: /SCRV1:[A-Za-z0-9+/=]+:[A-Za-z0-9+/=]+/g, replace: () => PLACEHOLDER },
-  // frp / generic TOML+INI secret assignment. Line-anchored and greedy to the
+  // Generic TOML/INI secret assignment. Line-anchored and greedy to the
   // end of the line because a TOML value may be quoted, bare, or a Go template
   // expression, and the whole of it is the secret.
   {
     regex: /^(\s*(?:auth\.)?(?:token|secretKey|password)\s*=\s*).+$/gim,
     replace: (m) => `${m[1]}${PLACEHOLDER}`
   },
-  // OpenVPN quoting back the config line it could not parse:
-  //
-  //   Options error: Unrecognized option or missing parameter(s) in [STDIN]:7: …
-  //
-  // and the `…` is that line of the config, verbatim. A bare value with no key
-  // name in front of it has no shape for any rule here to recognise — which is
-  // exactly what an inline credential on its own line looks like — and the
-  // config reaches openvpn on stdin (`ElevationRequest.stdin`) precisely so it
-  // never has to touch disk, credentials and all.
-  //
-  // So the echo goes and the diagnosis stays: which line of the config openvpn
-  // choked on is the useful half, and it is before the colon.
-  {
-    regex: /(\[STDIN\]:\d+:\s*)\S.*/g,
-    replace: (m) => `${m[1]}${PLACEHOLDER}`
-  },
-  // OpenVPN management-channel command echo. `--management-query-passwords`
-  // makes us write `password "Auth" "<secret>"` on the socket, and the daemon
-  // echoes what it received back at us when logging is verbose.
-  {
-    regex: /\b(password\s+"[^"\n]*"\s+)"[^"\n]*"/gi,
-    replace: (m) => `${m[1]}"${PLACEHOLDER}"`
-  }
 ]
 
 export function redactKnownSecrets(text: string, knownSecrets: string[]): string {

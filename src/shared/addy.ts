@@ -50,7 +50,6 @@ export const SYNCED_COLLECTIONS = [
    * key for it. Two secrets, each doing the job it was designed for.
    */
   'vault',
-  'vpns',
   'workspaces',
 ] as const
 
@@ -159,8 +158,6 @@ export const NOT_SYNCED: Readonly<Record<string, string>> = {
     'device-local: a certificate authority installed into THIS machine OS trust store; syncing it would install one machine interception CA on every other',
   rdpCerts: 'device-local: trusted RDP host certificates, per-machine like known hosts',
   vaultBio: 'device-local: a biometric enrolment bound to this machine secure enclave',
-  vpnState:
-    'device-local: engine key material, including a tsnet node identity that IS this device on the tailnet',
   externalEdit: 'device-local: scratch copies of remote files opened in the user own editor',
   instanceId: 'device-local: deliberately excluded from wipe and reused nowhere in addy',
 
@@ -205,7 +202,7 @@ export const NOT_SYNCED: Readonly<Record<string, string>> = {
  * import `services/vault` and `services/secrets`, both of which are in
  * MODULE_FORBIDDEN_IMPORTS and MODULE_FORBIDDEN_BRIDGE, enforced by a real
  * import-closure walk. A module would have turned `main` red on its first
- * commit. The precedent is already set and is right anyway -- VPN, tunnels and
+ * commit. The precedent is already set and is right anyway -- tunnels and
  * backup are not modules either.
  */
 export const ADDY_MODULE_IDS = ['addyClipboard', 'addyTransfer'] as const
@@ -232,9 +229,8 @@ export const ADDY_MODULE_IDS = ['addyClipboard', 'addyTransfer'] as const
 /**
  * Error codes `addyd` may emit.
  *
- * Its own union rather than an entry in `VpnErrorCode`, which has nothing to do
- * with relays. The Go side asserts every constant it can emit appears here, and
- * the direction is one-way: addyd may emit a subset, never a superset.
+ * The Go side asserts every constant it can emit appears here, and the
+ * direction is one-way: addyd may emit a subset, never a superset.
  */
 export type AddyErrorCode =
   | 'config-invalid'
@@ -306,7 +302,7 @@ export interface ConflictCopy {
  * Declared here for the reason `ConflictCopy` is: the renderer names it and
  * must not import a main module. See services/syncTrust.ts for what holds one.
  */
-export type HeldKind = 'server' | 'database' | 'cicd' | 'vpn'
+export type HeldKind = 'server' | 'database' | 'cicd'
 
 export interface HeldRecord {
   kind: HeldKind

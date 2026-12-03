@@ -23,7 +23,6 @@ export interface BackupContentState {
   servers: readonly unknown[]
   databases: readonly unknown[]
   tunnels: readonly unknown[]
-  vpns: readonly unknown[]
   cicdConnections: readonly unknown[]
 }
 
@@ -32,7 +31,6 @@ export function hasBackupContent(s: BackupContentState): boolean {
     s.servers.length > 0 ||
     s.databases.length > 0 ||
     s.tunnels.length > 0 ||
-    s.vpns.length > 0 ||
     s.folders.length > 0 ||
     // A CI connection is user data a backup carries, so a user whose only data
     // is CI connections must not be told there is nothing to back up.

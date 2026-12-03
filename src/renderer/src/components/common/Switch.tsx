@@ -6,9 +6,8 @@ import { clsx } from '../../lib/format'
  *
  * `.switch` used to be drawn on a bare `<span onClick>` at every call site: no
  * role, no tab stop, no key handling, so a module could not be switched on or
- * off without a mouse and a screen reader announced nothing at all. A few gates
- * in the VPN flows had grown their own role/tabIndex/onKeyDown copies; the rest
- * never did.
+ * off without a mouse and a screen reader announced nothing at all. A few call
+ * sites had grown their own role/tabIndex/onKeyDown copies; the rest never did.
  *
  * A `<button role="switch">` gets all of it from the platform: it is focusable,
  * Space and Enter press it, `disabled` removes it from the tab order, and the

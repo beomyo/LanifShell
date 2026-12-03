@@ -67,13 +67,8 @@ export interface DbConnectConfig {
    * recreated. See shared/dockerDb.ts.
    */
   container?: string
-  // Reach the database through this VPN profile. Independent of `ssh`: a
-  // database can be behind a bastion, behind a VPN, or behind both, and when
-  // both are set the VPN is the outer transport — the bastion itself is only
-  // reachable once the tunnel is up.
-  vpnProfileId?: string
-  // Shown in the "3 sessions are using this VPN" confirmation, so it names
-  // the connection the user recognises rather than a UUID.
+  // Human-readable name of the SSH server this database is reached through, so
+  // a confirmation can name the connection the user recognises.
   name?: string
 }
 

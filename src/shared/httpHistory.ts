@@ -503,9 +503,6 @@ function routeOf(v: unknown): Route {
   if (isObj(v) && v.kind === 'server' && isValidId(v.serverId)) {
     return { kind: 'server', serverId: v.serverId }
   }
-  if (isObj(v) && v.kind === 'vpn' && isValidId(v.vpnProfileId)) {
-    return { kind: 'vpn', vpnProfileId: v.vpnProfileId }
-  }
   return { kind: 'direct' }
 }
 
@@ -584,7 +581,7 @@ export function mapStringLeaves<T>(value: T, fn: (s: string) => string): T {
  * workspace is shown there only. One from before that was recorded is shown
  * everywhere when it is direct with no saved request, since it names nothing
  * another workspace owns; otherwise it is hidden, because only the renderer
- * knows which workspace owns a server, a VPN profile or a collection.
+ * knows which workspace owns a server or a collection.
  */
 export function historyInWorkspace(entry: HistoryEntry, workspaceId: Id): boolean {
   if (entry.workspaceId !== undefined) return entry.workspaceId === workspaceId

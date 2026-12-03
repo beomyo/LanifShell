@@ -34,9 +34,9 @@ import { mt } from './locale'
  *
  * Every request is built the same way: open a transport, optionally wrap it in
  * TLS, then speak HTTP over it. The only thing `via` changes is where the
- * transport comes from — a TCP socket from this machine, a direct-tcpip
- * channel on a server's existing SSH connection, or a loopback forward into a
- * VPN. Keeping one path means a request through a server behaves identically
+ * transport comes from — a TCP socket from this machine or a direct-tcpip
+ * channel on a server's existing SSH connection. Keeping one path means a
+ * request through a server behaves identically
  * to a direct one, including timeouts, the response cap and the redirect rules
  * below.
  *
@@ -186,8 +186,7 @@ function codeOf(err: unknown): string | undefined {
 }
 
 /**
- * Why a request that the caller routed through a server or a VPN did not go
- * that way.
+ * Why a request that the caller routed through a server did not go that way.
  *
  * Without this the user sees `getaddrinfo ENOTFOUND ghes-blob.internal` — a
  * hostname they never typed — and, on the refused branch, advice to "send the
@@ -228,10 +227,9 @@ function messageOf(err: unknown): string {
 
 export interface HttpRequestContext {
   /**
-   * Merges the server's stored credentials into the hop the renderer sent, and
-   * rewrites the first hop when the server sits behind a VPN. Supplied by
-   * main's IPC layer — the same `resolveChainSecrets`/`withVpnTransport`
-   * pipeline the terminal and SFTP go through — so this service never reads
+   * Merges the server's stored credentials into the hop the renderer sent.
+   * Supplied by main's IPC layer — the same `resolveChainSecrets` pipeline the
+   * terminal and SFTP go through — so this service never reads
    * secrets itself and stays unit-testable with a stub.
    */
   prepare: (target: HttpSshTarget) => HttpSshTarget
@@ -459,9 +457,8 @@ async function sendOnce(
     return { ok: false, error: messageOf(err), code: codeOf(err) }
   } finally {
     signal?.removeEventListener('abort', onAbort)
-    // The channel belongs to this request; the pooled SSH connection does not,
-    // and a VPN forward opened for this request — including the one that
-    // failed — is a listener per attempt if nobody closes it.
+    // The channel belongs to this request; the pooled SSH connection does
+    // not.
     if (dialled) closeDial(dialled)
   }
 }
@@ -473,8 +470,8 @@ function locationOf(res: HttpResponseOk): string | null {
 }
 
 /**
- * `signal` aborts the request: the socket, the SSH channel or VPN forward, and
- * any redirect not yet followed. The result is then `{ ok: false, code: 'ABORTED' }`.
+ * `signal` aborts the request: the socket, the SSH channel, and any redirect
+ * not yet followed. The result is then `{ ok: false, code: 'ABORTED' }`.
  */
 export async function httpRequest(
   spec: HttpRequestSpec,
@@ -565,8 +562,8 @@ export async function httpRequest(
     //
     //   - `via` is the serious one. A self-hosted GitLab or Jenkins answering
     //     `302 Location: http://10.0.0.5:8080/admin` would otherwise have that
-    //     URL fetched through the user's SSH direct-tcpip channel or VPN
-    //     forward and the body handed back as a build log — a read primitive
+    //     URL fetched through the user's SSH direct-tcpip channel and the body
+    //     handed back as a build log — a read primitive
     //     into a private network, pointed by the remote side, with the
     //     credential stripping doing nothing to stop it. Direct is the only
     //     transport the far end cannot aim.

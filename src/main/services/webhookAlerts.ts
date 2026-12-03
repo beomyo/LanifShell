@@ -193,8 +193,8 @@ async function post(url: string, payload: AlertPayload): Promise<WebhookTestResu
         // redirects followed, the ENDPOINT then chooses where the request
         // actually lands — a 308 to http://10.0.0.5/ puts this payload on a
         // cleartext hop to an internal host, from a process sitting inside the
-        // user's network and possibly behind a VPN the app itself raised. That
-        // makes both the https rule and the loopback-only-http rule advisory.
+        // user's network. That makes both the https rule and the
+        // loopback-only-http rule advisory.
         //
         // Every real receiver — Slack, Discord, Teams, PagerDuty, Alertmanager
         // — answers 2xx directly. None needs a redirect.

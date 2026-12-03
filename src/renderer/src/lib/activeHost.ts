@@ -32,7 +32,6 @@ export const LOCAL_HOST = {
   favorite: false,
   os: localPlatformName(),
   route: [],
-  vpnProfileId: null,
   demo: false
 } as unknown as Server
 

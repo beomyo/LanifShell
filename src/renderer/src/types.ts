@@ -1,9 +1,8 @@
 import type { CloudTarget } from '../../shared/cloud'
 import type { RdpSettings } from '../../shared/rdp'
 
-// Re-exported for the same reason the VPN domain is: one definition of the
-// record, shared with main, rather than a renderer-only restatement that can
-// disagree with it.
+// Re-exported so there is one definition of the record, shared with main,
+// rather than a renderer-only restatement that can disagree with it.
 export type {
   RdpDesktopSize,
   RdpErrorCode,
@@ -98,12 +97,6 @@ export interface Server {
   favorite: boolean
   os: string
   route: Hop[]
-  // Reach this server through a VPN profile when set. The VPN is the outer
-  // transport: the route hops above are dialled *through* it, not beside it.
-  // Main resolves this from the saved record rather than trusting a caller to
-  // pass it, and a reference to a deleted profile means "connect directly"
-  // rather than "fail" — one deleted profile must not strand a fleet.
-  vpnProfileId: UUID | null
   /**
    * Present when this server is reached through a cloud provider rather than by
    * dialling `host` directly.
@@ -143,8 +136,8 @@ export interface Server {
    *
    * A field on `Server` rather than a record of its own, for the same reason
    * `sftpOnly` is: the machine has already been described once — host,
-   * workspace, folder, VPN — and a second record would restate all of it and
-   * then drift from it. What RDP does get of its own is a tab kind, because a
+   * workspace, folder — and a second record would restate all of it and then
+   * drift from it. What RDP does get of its own is a tab kind, because a
    * remote desktop is not a shell and cannot share the views of one.
    *
    * Absent means the server does not speak RDP, which is every server saved
@@ -161,8 +154,8 @@ export interface Server {
    * inventing an SSH account for it.
    *
    * Shaped like `sftpOnly` rather than as a second record, and for the same
-   * reason: the machine has been described once — host, workspace, folder,
-   * VPN — and a second record would restate all of it and then drift. What
+   * reason: the machine has been described once — host, workspace, folder —
+   * and a second record would restate all of it and then drift. What
    * this marks is which halves are real, and everything that needs a shell
    * asks before offering one.
    *
@@ -199,50 +192,6 @@ export interface MonitorGroup {
   // be renamed, deleted or dragged, and always sorts last.
   system?: boolean
 }
-
-// The VPN domain lives in src/shared/vpn.ts, shared with main and preload, and
-// is re-exported here rather than restated. What used to sit at this spot was a
-// renderer-only mock (`rx`/`tx`/`connectedSince`, kinds `pritunl`/`easyconnect`)
-// that nothing read; a second definition of the same record is how a renderer
-// and a main process end up disagreeing about it.
-export type {
-  FrpProxy,
-  FrpProxyStatus,
-  FrpProxyType,
-  FrpSpec,
-  FrpVisitor,
-  OpenVpnAuthMode,
-  OpenVpnSpec,
-  StrippedDirective,
-  VpnBoundListener,
-  VpnDependent,
-  VpnEngineInfo,
-  VpnErrorCode,
-  ImportableVpnKind,
-  NgrokEndpoint,
-  NgrokSpec,
-  TailnetPeer,
-  NgrokTunnel,
-  TailscaleSpec,
-  VpnImportResult,
-  VpnKind,
-  VpnListener,
-  VpnLogLine,
-  VpnMode,
-  VpnProfile,
-  VpnPrompt,
-  VpnResult,
-  VpnSecretRef,
-  VpnSpec,
-  VpnStartResult,
-  VpnState,
-  VpnStats,
-  VpnStatus,
-  VpnValidation,
-  VpnValidationIssue,
-  WireGuardPeer,
-  WireGuardSpec
-} from '../../shared/vpn'
 
 export type TunnelKind = 'local' | 'remote' | 'socks'
 export interface Tunnel {
@@ -293,10 +242,6 @@ export interface DatabaseConn {
    * null means `host` is the address. See shared/dockerDb.ts.
    */
   container?: string | null
-  // Reach the database through a VPN profile when set. Independent of the
-  // bastion above and composable with it: with both, the VPN carries the
-  // *bastion*, and the database is reached from there as it always was.
-  vpnProfileId: UUID | null
   /** The vault entry holding this database's password, or its connection
    *  string when `uri` is true. Same contract as `Server.vaultEntryId`. */
   vaultEntryId?: string

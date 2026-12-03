@@ -445,9 +445,9 @@ export function openUnitInstall(serverId: string): void {
  * Open Tunnels, optionally with something already in hand.
  *
  * The tab is set as well as the activity, for the reason `openMonitor` routes
- * an operate module: Tunnels, VPN, reverse proxies and Traffic share one
- * destination and TunnelManager only renders on the first of them, so an intent
- * delivered while the user was last on VPN would sit on a panel that is not on
+ * an operate module: the Tunnels destination has more than one tab and
+ * TunnelManager only renders on the first of them, so an intent delivered
+ * while the user was last on another one would sit on a panel that is not on
  * screen — a pointer that opens the wrong page, which is worse than no pointer.
  */
 export function openTunnels(intent?: TunnelIntent): void {

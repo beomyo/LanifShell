@@ -702,7 +702,7 @@ function createWindow(): void {
   mainWindow.on('maximize', emitMax)
   mainWindow.on('unmaximize', emitMax)
 
-  // VPN status is polled, and nobody reads a byte counter on a window they
+  // Status is polled, and nobody reads a byte counter on a window they
   // cannot see. Backing off while hidden is most of the idle cost of this
   // feature; resuming on focus samples immediately so the numbers are current
   // by the time the user has looked at them.
@@ -732,8 +732,7 @@ function createWindow(): void {
   // line from the uncaughtException net at the bottom of this file.
   //
   // Holding the WebContents itself is safe where holding the window is not:
-  // `vpnDetachRenderer` removes it from a Set by identity and never touches
-  // the object.
+  // the registries below prune by WebContents id and never touch the object.
   const wc = mainWindow.webContents
   const wcId = wc.id
   mainWindow.webContents.on('destroyed', () => {
@@ -1159,20 +1158,8 @@ ipcMain.handle('ssh:connect', (e, cfg: SshConnectConfig & { serverId?: string })
 // their click. sshTest defaults to false for the MCP bridge's probe, which has
 // nobody in front of it.
 //
-// The VPN is the FORM's, not the saved record's. Everywhere else the record
-// wins so a caller cannot re-route a saved server, but this channel is only
-// the connection editor, and it already tests the form's host and port: with
-// the record's VPN on top, editing a server to change or drop its VPN tested
-// the new address through the old tunnel until the user saved. Absent means
-// "no VPN" here, because the form sends undefined for none.
-ipcMain.handle('ssh:test', (_e, cfg: SshConnectConfig & { serverId?: string; vpnProfileId?: string }) =>
-  sshTest(
-    {
-      ...preparedSshTarget(cfg),
-      vpnProfileId: typeof cfg.vpnProfileId === 'string' && cfg.vpnProfileId ? cfg.vpnProfileId : undefined
-    },
-    true
-  )
+ipcMain.handle('ssh:test', (_e, cfg: SshConnectConfig & { serverId?: string }) =>
+  sshTest(preparedSshTarget(cfg), true)
 )
 /**
  * What credential a server has, with none of its value.
@@ -1440,7 +1427,7 @@ ipcMain.handle(
 // ---- WebSocket client ----
 //
 // Sockets are opened in main for the reasons requests are — a private
-// certificate, an SSH or VPN route, no CORS — plus one only WebSockets have:
+// certificate, an SSH route, no CORS — plus one only WebSockets have:
 // the browser cannot set handshake headers at all, so a browser-based client
 // has to put credentials in the query string, where they land in access logs.
 // Node can send a real `Authorization` header, so this does.
@@ -2281,16 +2268,16 @@ const fleetSampler = new FleetSampler({
    * not.
    *
    * `targetExecQuiet` passes its config through unresolved, so a probe that
-   * does not wrap has neither credentials nor a VPN. This one appeared to work
-   * anyway, because it runs immediately after the facts probe and `sshExec`
-   * found that probe's POOLED connection.
+   * does not wrap has no credentials. This one appeared to work anyway,
+   * because it runs immediately after the facts probe and `sshExec` found that
+   * probe's POOLED connection.
    *
-   * Except on a host reached through a VPN. The pool key carries
-   * `|vpn:<profile>` — the transport is part of a connection's identity — so
-   * the facts probe pooled under one key and this looked under another, missed,
-   * and dialled an address nothing routes. The package manager then read as
-   * unidentified, and Patch and updates said it "has not identified a package
-   * manager on this server" about hosts it had never reached.
+   * Except when the pool key differed. The transport is part of a connection's
+   * identity, so the facts probe could pool under one key while this looked
+   * under another, missed, and dialled an address nothing routes. The package
+   * manager then read as unidentified, and Patch and updates said it "has not
+   * identified a package manager on this server" about hosts it had never
+   * reached.
    */
   samplePackages: async (_key, cfg, manager) =>
     hostFactsReader.packages(preparedSshTarget(cfg as SshConnectConfig), manager),
@@ -4193,17 +4180,15 @@ ipcMain.handle('credproxy:token-value', (_e, id: unknown): string | null =>
 // ---- Supervised local processes ----
 //
 // Roadmap item 1, the LOCAL half. `ProcessService` is a list and a set of
-// refusals; the supervision itself is the same `Supervisor` the VPN drivers
-// use — backoff, crash-loop detection, readiness, a bounded log ring, pid
-// records and orphan reaping.
+// refusals; the supervision itself is a shared `Supervisor` — backoff,
+// crash-loop detection, readiness, a bounded log ring, pid records and orphan
+// reaping.
 //
 // ITS OWN `runRoot`, AND THAT IS LOAD-BEARING. `reapOrphans()` claims every
 // `*.pid` file under its root, and claiming means SIGTERM then SIGKILL once
-// the identity probe matches — so a supervisor pointed at `vpn-run` would kill
-// the user's live tunnel at launch, and the VPN supervisor would return the
-// favour. See rule 1 at the top of services/vpn/supervisor.ts, and the test
-// that fails with [[9101,'SIGTERM'],[9101,'SIGKILL']] when the roots are
-// shared.
+// the identity probe matches — so a supervisor pointed at another feature's
+// run root would kill processes it did not start, and that feature's own
+// supervisor would return the favour.
 //
 // ITS OWN FILE, not `lanifshell-data.json`. That blob is renderer-owned and is
 // also the backup/export payload, and a command line that will be executed on
@@ -4748,7 +4733,7 @@ ipcMain.handle('addy:status', () => addySession.status())
 // renderer can confirm what it can see and nothing it cannot.
 ipcMain.handle('addy:held', () => heldRecords())
 ipcMain.handle('addy:confirmHeld', (_e, kind: unknown, id: unknown) => {
-  if ((kind === 'server' || kind === 'database' || kind === 'cicd' || kind === 'vpn') && typeof id === 'string') {
+  if ((kind === 'server' || kind === 'database' || kind === 'cicd') && typeof id === 'string') {
     confirmRecord(kind, id)
     if (kind === 'cicd') cicd.refresh(id)
   }
@@ -4834,16 +4819,6 @@ addySession.onApplied((collections) => {
    * cannot resolve. And the next vault save would have sealed the copy it was
    * still holding back over the file, for the following pass to push as the
    * account's winner.
-   */
-  /**
-   * AND THE ONE THAT IS RUNNING SOMETHING.
-   *
-   * `vpns` is in the renderer's store, so the line above redraws the list —
-   * and a profile deleted on another device is now a tunnel this process is
-   * still supervising, with its routes up, that no longer appears in that
-   * list and has no Stop button anywhere. Told before `vault`, which may
-   * relock: stopping needs no secret, and a tunnel whose profile has gone
-   * should not wait on one.
    */
   if (collections.includes('env')) envSecretsExternalChange()
   if (collections.includes('vault')) {
@@ -5306,21 +5281,17 @@ const notifyRenderer = (channel: string, payload?: unknown): void => {
 /**
  * Stage 2, from every path that reaches it.
  *
- * Three things have to happen together and the auto path used to do two of
- * them: the session-scoped biometric key must not outlive the key it reopens,
- * and neither may a half-finished VPN edit, which is holding certificates and
- * keys out of a profile in memory and was readable only because the vault was
- * open. `forgetVpnEdits()` was on the manual handler and not on the automatic
- * one, so an idle timeout left that material behind.
+ * Two things have to happen together and the auto path used to do only one:
+ * the session-scoped biometric key must not outlive the key it reopens, and
+ * every remembered SSH-agent approval must go with it.
  */
 const lockVaultFully = (): VaultResult => {
   forgetSessionKey()
   // Every remembered SSH-agent approval, and every prompt still on screen.
   // Carrying an approval across a lock would leave a key usable by any local
   // process after the user deliberately shut the thing holding it -- which is
-  // the one thing locking is for. On the same line as forgetVpnEdits, and for
-  // the same reason its comment gives: the automatic path and the manual one
-  // must not diverge.
+  // the one thing locking is for. The automatic path and the manual one must
+  // not diverge.
   sshAgent.onVaultLocked()
   // The addy sidecar holds the account key in memory; the vault locking is
   // exactly the moment it should stop holding it. The panel says why sync
@@ -5817,10 +5788,10 @@ ipcMain.handle('aiMcp:listAudit', (_e, limit?: number) => listAudit(limit))
 ipcMain.handle('aiMcp:auditFailure', () => auditAppendFailure())
 ipcMain.handle('aiMcp:auditIntegrity', () => verifyAuditLog())
 
-// Teardown became asynchronous when VPN engines arrived: they are separate
-// processes and killing them is not instantaneous. The order below is the
-// point — every consumer dies before the transport it was riding, so nothing
-// observes a half-dead network on the way out.
+// Teardown is asynchronous: several consumers are separate processes or wait
+// on in-flight work, and stopping them is not instantaneous. The order below
+// is the point — every consumer dies before the transport it was riding, so
+// nothing observes a half-dead network on the way out.
 //
 // The re-entry guard exists because preventDefault + app.exit() means this
 // handler fires twice on some platforms, and running the dispose functions
@@ -5830,10 +5801,9 @@ app.on('before-quit', (e) => {
   if (teardownStarted) {
     // Still prevent the default. Without this, the second fire (Cmd+Q twice,
     // or the platforms where this handler runs twice by itself) quits
-    // immediately while the first invocation's vpnDisposeAll is still inside
-    // its 4s window — so engines die by process death instead of by the
-    // graceful ladder, and a system-mode tunnel never puts the routes and DNS
-    // back. The single app.exit(0) below is what ends the process.
+    // immediately while the first invocation's teardown is still inside its
+    // bounded window — so consumers die by process death instead of by the
+    // graceful ladder. The single app.exit(0) below is what ends the process.
     e.preventDefault()
     return
   }
@@ -6148,13 +6118,8 @@ app.whenReady().then(() => {
   syncDriftWatches(boot)
   // Before the MCP server: the bridge asks the manager what is running, and a
   // bridge that answered "nothing" because the manager had not booted would be
-  // lying about the state of the user's network. This also reaps any engine a
+  // lying about the state of the user's network. This also reaps any process a
   // previous run left behind, before anything tries to claim its ports.
-  // A laptop that has been asleep comes back on a different path, and
-  // sometimes a different network entirely. WireGuard roams by itself but its
-  // reported handshake age is stale until we resample; OpenVPN can sit on a
-  // dead socket for minutes waiting for its own ping-restart. Nudging both is
-  // cheaper than either.
 
   /**
    * The estate needs the same nudge, and for a reason of its own.

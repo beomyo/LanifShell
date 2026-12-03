@@ -129,10 +129,9 @@ function mutate(change: (t: TrustFile) => void): void {
 const COLLECTION: Record<HeldKind, string> = {
   server: 'servers',
   database: 'databases',
-  cicd: 'cicdConnections',
-  vpn: 'vpns'
+  cicd: 'cicdConnections'
 }
-const KINDS: HeldKind[] = ['server', 'database', 'cicd', 'vpn']
+const KINDS: HeldKind[] = ['server', 'database', 'cicd']
 
 /** What each field is called when a person is told it changed. */
 const LABEL: Record<string, string> = {
@@ -165,19 +164,6 @@ function stable(v: unknown): string {
   return JSON.stringify(v ?? null)
 }
 
-/**
- * A VPN spec as one comparable string: keys sorted, and without the
- * machine-specific fields `vpnsSource` strips on landing — counting those
- * would call every profile changed the moment it arrived and was stripped.
- */
-export function vpnConnectionKey(spec: unknown): string {
-  if (!spec || typeof spec !== 'object') return stable(spec)
-  const rest = { ...(spec as Rec) }
-  delete rest.binaryPath
-  delete rest.sourcePath
-  delete rest.strippedDirectives
-  return stable(rest)
-}
 
 /**
  * The values that decide where a record's credential goes, or null when the
@@ -210,8 +196,8 @@ export function fieldsOf(kind: HeldKind, rec: Rec): Record<string, string> | nul
       }
     }
     case 'database':
-      // TLS off and a different VPN route both expose the password without
-      // changing the host; a workspace move lifts AI restrictions on it.
+      // TLS off exposes the password without changing the host; a workspace
+      // move lifts AI restrictions on it.
       return {
         host: norm(rec.host),
         via: str(rec.sshServerId),
@@ -221,7 +207,6 @@ export function fieldsOf(kind: HeldKind, rec: Rec): Record<string, string> | nul
         // in the path. Folded into the one value so a record that never
         // turned it off keeps the value it already had.
         tls: rec.ssl === true ? (rec.tlsVerify === false ? '1-unverified' : '1') : '0',
-        vpn: str(rec.vpnProfileId),
         ws: str(rec.workspaceId),
         // With the `uri` flag, which decides whether the entry is read as a
         // password or as a whole connection string (see credentialLink.ts).
@@ -239,15 +224,6 @@ export function fieldsOf(kind: HeldKind, rec: Rec): Record<string, string> | nul
         // A move into a workspace with fewer AI restrictions.
         ws: str(rec.workspaceId)
       }
-    case 'vpn': {
-      if (!rec.spec || typeof rec.spec !== 'object') return null
-      const text = vpnConnectionKey(rec.spec)
-      // Every vault pointer on a profile is a `VpnSecretRef`, so this is the
-      // test for "starting it uses a credential". Tailscale has none: it signs
-      // in through a browser and holds nothing of ours.
-      if (!text.includes('"vaultEntryId"')) return null
-      return { connection: text, ws: str(rec.workspaceId) }
-    }
   }
 }
 
@@ -441,10 +417,10 @@ export function heldFields(kind: HeldKind, id: string, now: Record<string, strin
 /**
  * A server judged on its stored record, not on the address being dialled.
  *
- * Judging the dialled host missed two things: a server reached through a VPN
- * or cloud forward is dialled at 127.0.0.1, which never matched a held host,
- * and the cloud and RDP fields that also decide where the credential goes
- * were not compared at all. `dialled` is used only for a server this device
+ * Judging the dialled host missed two things: a server reached through a cloud
+ * forward is dialled at 127.0.0.1, which never matched a held host, and the
+ * cloud and RDP fields that also decide where the credential goes were not
+ * compared at all. `dialled` is used only for a server this device
  * has no record of.
  */
 export function serverFieldsNow(serverId: string, dialled: string): Record<string, string> {
@@ -464,8 +440,8 @@ export function serverCredentialHeld(secretId: string, dialled: string): boolean
 
 /** A database judged on what is actually being dialled. */
 export function databaseFieldsNow(cfg: { id?: string; host?: string; ssh?: { serverId?: string } }): Record<string, string> {
-  // The dialled address and jump, plus what the stored record says about TLS,
-  // VPN and workspace, which the dialled config may not carry.
+  // The dialled address and jump, plus what the stored record says about TLS
+  // and workspace, which the dialled config may not carry.
   const rec = recordsOf(loadData(), 'database').find((r) => r.id === cfg.id)
   const stored = rec ? (fieldsOf('database', rec) ?? {}) : {}
   return ownCredentialAside(str(cfg.id), { ...stored, host: norm(cfg.host), via: str(cfg.ssh?.serverId) })
@@ -587,7 +563,7 @@ export function askToUse(
   return p
 }
 
-/** `askToUse` for a record as saved — a VPN profile, a CI connection. */
+/** `askToUse` for a record as saved — a CI connection. */
 export function askToUseRecord(kind: HeldKind, rec: Rec): Promise<boolean> {
   const f = fieldsOf(kind, rec)
   if (!f) return Promise.resolve(true)
@@ -651,13 +627,5 @@ function destinationOf(kind: HeldKind, rec: Rec): string {
       return `${str(rec.host)}${typeof rec.port === 'number' ? `:${rec.port}` : ''}`
     case 'cicd':
       return str(rec.baseUrl)
-    case 'vpn': {
-      const spec = (rec.spec ?? {}) as Rec
-      if (spec.kind === 'frp') return `${str(spec.serverAddr)}:${String(spec.serverPort ?? '')}`
-      if (spec.kind === 'wireguard' && Array.isArray(spec.peers)) {
-        return spec.peers.map((p) => str((p as Rec).endpoint)).filter(Boolean).join(', ') || 'a WireGuard peer'
-      }
-      return `a ${str(spec.kind) || 'VPN'} profile`
-    }
   }
 }

@@ -7,17 +7,11 @@ import { app } from 'electron'
 /**
  * Locating and integrity-checking a binary LanifShell ships.
  *
- * LIFTED OUT OF `vpn/binaries.ts` WITHOUT CHANGING WHAT IT DOES. That module
- * owns the most security-sensitive decision the VPN layer makes -- which file
- * to execute -- and the verification half of it was never VPN-specific. It was
- * only reachable through `kindOf()`, which THROWS for any binary absent from a
- * `VpnKind` map, so a non-VPN sidecar could not use the single manifest-verified
- * exec path in the app without either being given a fake VPN kind or getting a
- * second, unverified path of its own. Both are worse than this lift.
- *
- * The VPN module keeps its own wrapper and its own error type; nothing about
- * its behaviour changes. What moved here is the part that was always generic:
- * where the bin root is, how a manifest key is built, and the hash check.
+ * The single manifest-verified path to executing a binary LanifShell ships.
+ * Which file to run is the most security-sensitive decision the app makes, so
+ * every bundled helper goes through this: where the bin root is, how a
+ * manifest key is built, and the hash check. Callers keep their own wrappers
+ * and their own error types; nothing here knows what the binary does.
  */
 
 export interface ManifestEntry {
@@ -31,7 +25,7 @@ export interface BinaryManifest {
   binaries?: Record<string, string | ManifestEntry>
 }
 
-/** What a verified bundled binary is, with nothing VPN-shaped about it. */
+/** What a verified bundled binary is. */
 export interface BundledBinary {
   /** Absolute path to the file, already hash-checked. */
   path: string
@@ -69,11 +63,9 @@ function exeSuffix(): string {
  *  The relative shape below the root is identical in both, so nothing else has
  *  to know which one it got. */
 export function bundledRoot(): string {
-  // Still spelled VPN after the lift, deliberately: it is read by four test
-  // files and nothing that ships, and one root is what makes the manifest
-  // check mean anything — a second variable would let a caller point half the
-  // binaries somewhere else.
-  const override = process.env.LANIFSHELL_VPN_BIN_DIR
+  // One root is what makes the manifest check mean anything — a second
+  // variable would let a caller point half the binaries somewhere else.
+  const override = process.env.LANIFSHELL_BIN_DIR
   if (override) return override
   if (app?.isPackaged && process.resourcesPath) return join(process.resourcesPath, 'bin')
   const appPath = typeof app?.getAppPath === 'function' ? app.getAppPath() : process.cwd()

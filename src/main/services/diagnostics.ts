@@ -6,7 +6,6 @@ import {
   listCachedDatabases,
   listCachedServers,
   listCachedTunnels,
-  listCachedVpns,
   listCachedWorkspaces
 } from './mcpDataCache'
 import { getMcpConfig } from './mcpAuth'
@@ -47,8 +46,8 @@ import type { Diagnostics, DiagnosticsCrash } from '../../shared/diagnostics'
 // caller and secrets.ts, which is the drift this extraction exists to avoid.
 // Probes are for facts whose module cannot be made clean; this one could.
 //
-// Counts do NOT come from the renderer. The server, workspace, database, tunnel
-// and VPN lists live in a blob the renderer owns, but main already keeps a
+// Counts do NOT come from the renderer. The server, workspace, database and
+// tunnel lists live in a blob the renderer owns, but main already keeps a
 // read-only mirror of it — mcpDataCache, primed at launch and refreshed on every
 // `data:save` — so the numbers are read here. That keeps the Settings path a
 // no-argument call and means a renderer cannot report counts the stored data
@@ -130,8 +129,7 @@ export function collectDiagnostics(
       workspaces: listCachedWorkspaces().length,
       servers: listCachedServers().length,
       databases: listCachedDatabases().length,
-      tunnels: listCachedTunnels().length,
-      vpnProfiles: listCachedVpns().length
+      tunnels: listCachedTunnels().length
     },
     modulesEnabled: MODULES.filter((m) => moduleEnabled(modules, m.id)).map((m) => m.id),
     config: {

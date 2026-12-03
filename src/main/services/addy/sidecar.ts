@@ -7,9 +7,7 @@ import { LocalizedError, type MessageKey, type Vars } from '../../../shared/i18n
  * The addyd sidecar, as main talks to it.
  *
  * NDJSON over stdio, responses matched to requests by id, events distinguished
- * from responses purely by the ABSENCE of an id. That is netd's protocol
- * verbatim and the copying is deliberate: the two sidecars should not have two
- * slightly different framings for one reader to hold in their head.
+ * from responses purely by the ABSENCE of an id.
  *
  * THE SPLIT THIS CLIENT EXISTS TO KEEP. addyd --crypto holds the account key
  * and never links a WebRTC stack; main holds the HTTP client, the proxy

@@ -29,7 +29,6 @@ import { st } from './i18n'
 export type HttpSshTarget = SshHop & {
   serverId?: string
   hops?: SshHop[]
-  vpnProfileId?: string
   serverName?: string
 }
 
@@ -42,17 +41,6 @@ export type HttpVia =
    * loopback and a private DNS name resolves in that host's network.
    */
   | { kind: 'server'; server: HttpSshTarget }
-  /**
-   * Through a VPN profile with no SSH server in front of it — a GitLab or
-   * Jenkins sitting on the far side of a WireGuard profile and nothing else.
-   *
-   * `direct` cannot reach it: userspace mode "exposes the tunnel as local
-   * listeners only: no TUN device, no route table change" (`shared/vpn.ts:12`),
-   * so a plain `net.connect` never enters the tunnel. `server` cannot reach it
-   * either, because there is no server to route through. Main starts the
-   * profile, opens a forward into it and dials the loopback end of that.
-   */
-  | { kind: 'vpn'; vpnProfileId: string }
 
 export interface HttpRequestSpec {
   url: string

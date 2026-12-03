@@ -1,11 +1,11 @@
 // Rewrite resources/bin/manifest.json to describe the binaries as they ACTUALLY
 // ship, then re-seal the bundle.
 //
-// The bug this exists for: every VPN and frp profile refused to start with "The
-// bundled tunnel program does not match its expected checksum, so it was not
-// run." — on every macOS build ever released, for every user.
+// The bug this exists for: every feature backed by a bundled binary refused to
+// start with "The bundled program does not match its expected checksum, so it
+// was not run." — on every macOS build ever released, for every user.
 //
-// The build scripts hash each engine the moment they produce it. electron-builder
+// The build scripts hash each binary the moment they produce it. electron-builder
 // then signs the nested Mach-O binaries, because arm64 macOS will not exec an
 // unsigned one at all, and signing REWRITES the file. So the manifest recorded
 // the pre-signing bytes while the app shipped the post-signing bytes, and

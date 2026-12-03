@@ -40,13 +40,6 @@ export const ALERT_KINDS = [
   // failed, a schedule that has stopped, and a destination that has never
   // produced anything at all. See assessBackups() in ./backup.
   'backup-failed',
-  // Two, for the reason STATE_ALERT_KINDS gives: up-but-silent and down are
-  // different conditions with different fixes. `stopped` is neither -- a
-  // person pressing Stop is not an outage -- and no endpoint ever reaches
-  // these payloads.
-  'vpn-down',
-  'vpn-degraded',
-  'vpn-cert-expiry',
   'pod-crashloop',
   'service-down',
   // Item 5. How many error-priority journal lines a host is writing per
@@ -196,14 +189,6 @@ export const NUMERIC_ALERT_KINDS = [
   'inode',
   'load',
   'cert-expiry',
-  // A SIBLING of cert-expiry rather than the same kind, and the reason is the
-  // coverage page rather than the arithmetic. `cert-expiry` is answered by the
-  // posture sweep, and a VPN profile has no posture -- it is not a server and
-  // is never swept. Raising both under one name would have the coverage page
-  // tell an operator this alert comes from a sweep that never looks at it.
-  //
-  // Numeric, and inverted like its sibling: days remaining, smaller is worse.
-  'vpn-cert-expiry',
   // Numeric, and the RIGHT way up: errors per minute, bigger is worse. It is
   // numeric rather than a state because the whole numeric apparatus is real for
   // it -- a host settling from forty a minute back to two is a recovery a
@@ -247,17 +232,6 @@ export const STATE_ALERT_KINDS = [
   // backup succeeds, so it clears itself the way unreachable does rather than
   // firing again every tick.
   'backup-failed',
-  // TWO KINDS, not one with a detail. `degraded` is up-but-not-passing-traffic
-  // -- a WireGuard handshake older than 180s -- and `error` is down. vpn.ts
-  // calls that distinction "the single most useful thing this UI shows", and
-  // the two call for different reactions: one is reconnect, the other is find
-  // out why a tunnel that thinks it is up carries nothing. Folding them into
-  // one kind would tell the operator to do the wrong one half the time.
-  //
-  // `stopped` is neither, and is deliberately not an alert at all: a person
-  // pressing Stop is not an outage.
-  'vpn-down',
-  'vpn-degraded',
   // Item 40. A STATE, like oom-kill: the condition can be observed to become
   // false -- a sweep in which no pod's restart count moved is a real
   // observation that nothing is restarting, not an assumption.

@@ -84,13 +84,6 @@ function allowAll(overrides: Partial<AccessGroup['capabilities']> = {}): AccessG
     // had that power, and a helper called allowAll should not be what silently
     // hands it to them — each group opts in below.
     manageServers: 'deny',
-    // Same reasoning, one step further out: this one decides which network the
-    // user's later SSH and database sessions travel over, and an frp profile
-    // makes a local port reachable from the public internet. A group that never
-    // saw the capability cannot be assumed to have wanted it, so nothing here
-    // is granted by the helper — each group opts in below, and none of them
-    // opts in at 'allow'.
-    vpnControl: 'deny',
     // The CI pair, denied here and opted into by NO group below — the same
     // shape as hostFacts and firewallRules above, and for the same mechanical
     // reason: backfillCapabilities hands a built-in group whatever a FRESH
@@ -183,8 +176,7 @@ const FULL_ACCESS_GRANTS: Partial<AccessGroup['capabilities']> = {
   hostFacts: 'allow',
   ciRead: 'allow',
   ciTrigger: 'allow',
-  manageServers: 'allow',
-  vpnControl: 'allow'
+  manageServers: 'allow'
 }
 
 // grp-full as versions 1 and 2 seeded it, for the keys version 3 changed. A key
@@ -194,8 +186,7 @@ const FULL_ACCESS_V2: Partial<AccessGroup['capabilities']> = {
   hostFacts: 'deny',
   ciRead: 'deny',
   ciTrigger: 'deny',
-  manageServers: 'ask',
-  vpnControl: 'ask'
+  manageServers: 'ask'
 }
 
 function defaultGroups(): AccessGroup[] {
@@ -245,7 +236,6 @@ function defaultGroups(): AccessGroup[] {
         hostFacts: 'deny',
         firewallRules: 'deny',
         manageServers: 'deny',
-        vpnControl: 'deny',
         // Denied here as on every other seeded group. Build output is not a
         // read of this server at all, and starting a run is not "looking".
         ciRead: 'deny',
@@ -281,8 +271,7 @@ function defaultGroups(): AccessGroup[] {
         sftpUpload: 'ask',
         sshTunnel: 'ask',
         sudo: 'deny',
-        manageServers: 'ask',
-        vpnControl: 'ask'
+        manageServers: 'ask'
       }),
       filePolicies: defaultFilePolicies(),
       confirmRisky: true
@@ -296,8 +285,7 @@ function defaultGroups(): AccessGroup[] {
         sftpUpload: 'ask',
         sshTunnel: 'ask',
         sudo: 'ask',
-        manageServers: 'ask',
-        vpnControl: 'ask'
+        manageServers: 'ask'
       }),
       filePolicies: defaultFilePolicies(),
       confirmRisky: true
@@ -738,7 +726,6 @@ export function profileGroup(mode: Exclude<SessionMode, 'custom'>): AccessGroup 
       capabilities: allowAll({
         hostFacts: 'allow',
         manageServers: 'allow',
-        vpnControl: 'allow',
         ciRead: 'allow',
         ciTrigger: 'allow',
         sudo: auto ? 'ask' : 'allow'

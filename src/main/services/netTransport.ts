@@ -15,8 +15,8 @@ import type { HttpVia } from '../../shared/httpClient'
  * a stream multiplexed inside an SSH connection does not have, and getting it
  * wrong fails on the first `setNoDelay` rather than anywhere informative.
  *
- * The VPN dance below already carried a comment about being the third copy of
- * itself. This is where the fourth would have gone.
+ * The transport dance below already carried a comment about being the third
+ * copy of itself. This is where the fourth would have gone.
  */
 
 /**
@@ -115,8 +115,6 @@ export interface DialResult {
   transport: Duplex
   /** Returned to the pool by `closeDial`, never destroyed. */
   conn: PooledConnection | null
-  /** Releases a VPN forward opened for this dial, if there was one. */
-  closeVpn: (() => void) | null
 }
 
 /**
@@ -137,13 +135,13 @@ export async function dial(
   if (via.kind === 'server') {
     const conn = await acquire(prepare(via.server) as Parameters<typeof acquire>[0])
     try {
-      return { transport: await forwardOut(conn, host, port), conn, closeVpn: null }
+      return { transport: await forwardOut(conn, host, port), conn }
     } catch (err) {
       release(conn)
       throw err
     }
   }
-  return { transport: await tcpConnect(host, port, timeoutMs), conn: null, closeVpn: null }
+  return { transport: await tcpConnect(host, port, timeoutMs), conn: null }
 }
 
 /** The credential-free SSH target shape, as the renderer sends it. */
@@ -152,9 +150,7 @@ export type HttpSshTargetLike = Parameters<typeof acquire>[0]
 /**
  * Everything a dial opened, released in the right order.
  *
- * The channel belongs to the caller; the pooled SSH connection does not, and
- * a VPN forward was opened for this dial alone — including the one that
- * failed, which is a listener per attempt if nobody closes it.
+ * The channel belongs to the caller; the pooled SSH connection does not.
  */
 export function closeDial(dialled: Partial<DialResult>): void {
   try {
@@ -163,9 +159,4 @@ export function closeDial(dialled: Partial<DialResult>): void {
     /* a transport that never opened has nothing to close */
   }
   if (dialled.conn) release(dialled.conn)
-  try {
-    dialled.closeVpn?.()
-  } catch {
-    /* already closed with the tunnel */
-  }
 }

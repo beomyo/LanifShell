@@ -64,8 +64,8 @@ export function pruneJsonl(file: string, now = Date.now()): number | null {
     // and then created exclusively. `wx` is O_CREAT|O_EXCL: it refuses an
     // existing file AND an existing symlink, dangling or not. Losing the race
     // between the two therefore means this throws and the log is left alone,
-    // never that the write lands somewhere else. Same choice as
-    // openvpnManagement's non-recursive mkdirSync, for the same reason.
+    // never that the write lands somewhere else. Same choice as the other log
+    // writers make, for the same reason.
     // `recursive` as well as `force`: without it a DIRECTORY planted at this
     // path makes rmSync throw EISDIR, which the catch below logs and rethrows
     // nothing from — and retention for this one log then never runs again, for

@@ -1,7 +1,7 @@
 // CI/CD: what a connection, a pipeline and a run are, and what a status means.
 //
 // Pure. The transport is `httpRequest`, which already knows about private CAs,
-// SSH chains and VPN forwards; the credential comes from `credentialResolver`
+// SSH chains; the credential comes from `credentialResolver`
 // in main. This file decides only what the three providers have in common —
 // and, just as importantly, where they do not.
 //
@@ -37,16 +37,11 @@ export type CicdProvider = 'jenkins' | 'gitlab' | 'github'
  *
  * `server` routes through a saved server's SSH connection, which resolves the
  * hostname on the FAR end. That is what reaches a Jenkins on a private DNS name
- * or bound to a bastion's loopback, and it carries an optional VPN profile with
- * it — `acquire()` already handles the whole chain.
- *
- * `vpn` is the case with no server in front: a GitLab on a VPN subnet. Userspace
- * VPN mode changes no route table, so a direct request does not traverse it.
+ * or bound to a bastion's loopback.
  */
 export type CicdRoute =
   | { kind: 'direct' }
   | { kind: 'server'; serverId: string }
-  | { kind: 'vpn'; vpnProfileId: string }
 
 // ---------------------------------------------------------------------------
 // Connection

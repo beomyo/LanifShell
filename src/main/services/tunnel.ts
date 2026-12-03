@@ -401,8 +401,8 @@ export function tunnelDisposeAll(): void {
  *
  * `acquire` is the same pool every terminal, SFTP browser and metrics sample
  * already shares, so the bastion is authenticated once and this rides it. It
- * also brings the VPN and cloud transports with it, which this path was
- * hand-rolling or missing.
+ * also brings the cloud transport with it, which this path was hand-rolling
+ * or missing.
  *
  * `close()` therefore RELEASES rather than ending the clients: ending them
  * would tear down the terminal sitting on the same connection.

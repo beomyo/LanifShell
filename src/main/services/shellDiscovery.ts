@@ -279,8 +279,8 @@ async function discoverLinux(): Promise<LocalShell[]> {
 }
 
 // Windows. Absolute paths only, never a PATH search: the same rule
-// src/main/services/vpn/binaries.ts enforces for engine binaries, for the same
-// reason. A writable directory earlier on PATH than System32 is a local
+// src/main/services/bundledBinary.ts enforces for bundled binaries, for the
+// same reason. A writable directory earlier on PATH than System32 is a local
 // privilege escalation, and "pwsh" is a name an attacker can plant.
 async function discoverWin32(): Promise<LocalShell[]> {
   const shells: LocalShell[] = []

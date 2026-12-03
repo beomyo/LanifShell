@@ -5,16 +5,17 @@
  * what is there, says where it found it and which version it is, and refuses to
  * run anything it cannot vouch for.
  *
- * ── Why this is not vpn/binaries.ts ─────────────────────────────────────────
+ * ── Why these follow their own rules ────────────────────────────────────────
  *
- * That module resolves engines LanifShell SHIPS, so it can demand a fixed install
- * location and a SHA-256 that matches a manifest. Neither applies here. These
+ * The bundled-binary resolver covers engines LanifShell SHIPS, so it can demand
+ * a fixed install location and a SHA-256 that matches a manifest. Neither
+ * applies here. These
  * are third-party tools the user installed however their organisation installs
  * things, and the documented locations include the home directory:
  * `~/google-cloud-sdk/bin/gcloud` is Google's own installer's default, and both
  * `aws` and `az` arrive in `~/.local/bin` when installed with pipx. Insisting on
- * /usr and /opt the way the VPN resolver does would reject the majority of real
- * installs, and there is no manifest to hash against because we did not build
+ * /usr and /opt the way the bundled-binary resolver does would reject the
+ * majority of real installs, and there is no manifest to hash against because we did not build
  * them.
  *
  * So the check that survives is the one that actually defends against
@@ -115,7 +116,7 @@ function expandHome(p: string): string {
  * Reject anything we cannot vouch for.
  *
  * Returns null when the file is acceptable, or the reason it is not. Mirrors
- * the shape of vpn/binaries.ts's own check deliberately, minus the allowlisted
+ * the shape of bundledBinary.ts's own check deliberately, minus the allowlisted
  * roots (see the header) and minus the manifest hash (there is nothing to
  * compare against for a tool we did not build).
  *
@@ -166,7 +167,7 @@ function searchPaths(provider: CloudProvider): string[] {
   const name = CLOUD_PROVIDER_BINARY[provider]
   const fixed = (win32 ? CANDIDATES[provider].win32 : CANDIDATES[provider].posix).map(expandHome)
 
-  // Looked at before anything else. Mirrors LANIFSHELL_VPN_BIN_DIR: it exists so a
+  // Looked at before anything else. Mirrors LANIFSHELL_BIN_DIR: it exists so a
   // user whose organisation installs these tools somewhere unusual is not stuck,
   // and so tests can point detection at a fixture tree instead of at whatever
   // happens to be installed on the machine running them. It is still subject to
@@ -179,7 +180,7 @@ function searchPaths(provider: CloudProvider): string[] {
   /**
    * PATH is searched on POSIX only.
    *
-   * The same rule vpn/binaries.ts applies, and for the same reason: on Windows
+   * The same rule bundledBinary.ts applies, and for the same reason: on Windows
    * the search IS the vulnerability. A directory earlier on PATH that the user
    * (or anything running as them) can write is enough to decide which program
    * gets run as `gcloud`, and none of the checks below can catch it there -

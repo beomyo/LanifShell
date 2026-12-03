@@ -58,22 +58,12 @@ files:
   - '!**/node_modules/@lydell/node-pty-*/prebuilds/*/conpty/**'
   - package.json
 
-# Tunnel engines: lanifshell-netd (our sidecar — WireGuard, plus Tailscale via
-# tsnet and ngrok via ngrok-go, so neither needs a client on the machine),
-# openvpn (GPL-2.0, macOS and Linux only) and wintun.dll (proprietary, Windows
-# only — see THIRD-PARTY-NOTICES.md). Built or fetched by
-# scripts/{build-sidecar,build-addyd,build-openvpn,fetch-wintun} before
-# electron-builder runs; CI must do that or the app ships with no engines and
-# every VPN profile reports binary-missing.
+# Bundled helper binaries: lanifshell-addyd, the sync sidecar, built by
+# scripts/build-addyd.sh before electron-builder runs. CI must do that or the
+# app ships without it and sync reports the binary missing.
 #
-# The `filter: **/*` below is what carries wintun.dll: the directory is copied
-# whole rather than by a list of executable names, and the DLL has to land in
-# the same directory as lanifshell-netd.exe to be found at all.
-#
-# frpc is NOT shipped — every antivirus flags it as a hacktool and quarantined
-# our installers — so the user installs frp themselves. Older checkouts built it
-# into resources/bin, and a stale copy there must never reach an installer: the
-# two negations below drop it whatever is on disk.
+# A stale frpc.exe left in a checkout must never reach an installer, whatever
+# put it there; the two negations below drop it from resources/bin.
 #
 # ${platform}-${arch} expands to Node's own names (darwin-arm64, win32-x64,
 # ...), which is exactly what process.platform/process.arch produce at

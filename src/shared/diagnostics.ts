@@ -71,7 +71,6 @@ export interface DiagnosticsCounts {
   servers: number
   databases: number
   tunnels: number
-  vpnProfiles: number
 }
 
 export interface Diagnostics {

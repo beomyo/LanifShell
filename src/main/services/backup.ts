@@ -565,17 +565,11 @@ export const ALL_DATA_DIRS = [
   // Captured HTTP bodies. Cleared on every inspector start, so usually empty —
   // but "usually" is not the standard this function works to, and the session
   // interrupted by the delete is exactly the one whose bodies are still there.
-  'inspect-capture',
-  // The tsnet node's durable identity, which is a PRIVATE KEY, kept outside the
-  // run root precisely so the startup sweep cannot reach it (see vpnStateRoot in
-  // vpn/runDir.ts). Nothing else ever deletes it: alone among the directories
-  // here, it survives forever on its own.
-  'vpn-state'
+  'inspect-capture'
 ]
 
-// Three directories the app writes are deliberately NOT in that list —
-// `inspect-run`, `process-run` and the VPN run root (`vpn-run`, see vpnRunRoot)
-// — and the argument is the same for all three.
+// Two directories the app writes are deliberately NOT in that list —
+// `inspect-run` and `process-run` — and the argument is the same for both.
 //
 // They hold pid files and control sockets, and they hold them ONLY while a
 // process is alive; when nothing is running they are empty or absent and

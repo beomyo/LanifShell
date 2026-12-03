@@ -385,6 +385,11 @@ interface UploadPlan {
  *  - A writable file in a folder that is not writable cannot have a temporary
  *    file beside it. `needs: 'dir'`.
  *
+ * A file that did not exist before is created 0755: read/write/execute for the
+ * uploader, read/execute for everyone else, where the server's umask would
+ * otherwise leave 0644 and an uploaded script would not run. An overwrite
+ * keeps the mode the file already had, above.
+ *
  * Either `needs` goes back to the view, which asks before overwriting in
  * place and sends the file again with `inPlace`. The temporary file is created
  * empty here with `wx` and its attributes set on the handle, so every check
@@ -416,6 +421,11 @@ async function planUpload(ch: SFTPWrapper, path: string, inPlace: boolean): Prom
     if (existing && (oerr as { code?: number }).code === DENIED_CODE) return { target, needs: 'dir' }
     throw oerr
   }
+  // A file that did not exist gets 0755 — -rwxr-xr-x — where the server's
+  // umask would leave 0644 and an uploaded script would not run. Best effort:
+  // a server with no POSIX modes — some Windows OpenSSH builds — answers
+  // OP_UNSUPPORTED and has nothing to set.
+  if (!existing) await call((cb) => ch.fchmod(handle, 0o755, cb))
   let needs: UploadPlan['needs']
   if (existing) {
     const old = existing
@@ -591,7 +601,9 @@ export async function sftpUploadFolder(
   const ensureDir = async (dir: string): Promise<void> => {
     const exists = await sftpIsDirectory(key, dir)
     if (exists.ok && exists.data) return
-    const made = await sftpMkdir(key, dir)
+    // 0755, like every file this upload creates — owner rwx, everyone else
+    // rx — with the mode forced rather than left to the server's umask.
+    const made = await sftpMkdir(key, dir, 0o755)
     // A concurrent writer may have created it between the check and the mkdir.
     if (!made.ok && !/exist/i.test(made.error ?? '')) throw new Error(made.error ?? 'mkdir failed')
   }
@@ -831,8 +843,23 @@ async function downloadRemoteTree(
   return { ok: true, leftover: leftover.length ? leftover : undefined, cancelled }
 }
 
-export async function sftpMkdir(key: string, path: string): Promise<SftpResult> {
-  return op(key, (sftp, done) => sftp.mkdir(path, done))
+export async function sftpMkdir(key: string, path: string, mode?: number): Promise<SftpResult> {
+  const conn = conns.get(key)
+  if (!conn) return { ok: false, error: 'not connected' }
+  const sftp = conn.sftp
+  return new Promise((resolve) => {
+    const done = (err?: Error | null): void => {
+      if (err) return resolve({ ok: false, error: err.message })
+      if (mode === undefined) return resolve({ ok: true })
+      // OpenSSH's sftp-server applies the server's umask to mkdir, so the mode
+      // is set again on the directory that was just made. Best effort: a
+      // server with no POSIX modes answers OP_UNSUPPORTED and has nothing to
+      // set, and the folder itself was created.
+      sftp.chmod(path, mode, () => resolve({ ok: true }))
+    }
+    if (mode === undefined) sftp.mkdir(path, done)
+    else sftp.mkdir(path, { mode }, done)
+  })
 }
 
 export async function sftpRename(key: string, from: string, to: string): Promise<SftpResult> {

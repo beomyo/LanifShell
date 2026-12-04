@@ -36,6 +36,7 @@ import { TerminalView } from '../terminal/TerminalView'
 import { containerTransport, localTransport, sshTransport } from '../../lib/transport'
 import { LocalShellMenu } from '../terminal/LocalShellMenu'
 import { TabStrip } from './TabStrip'
+import { TitleBar } from '../layout/TitleBar'
 import { PaneGrid } from './PaneGrid'
 import { SftpView } from './SftpView'
 import { RdpView } from './RdpView'
@@ -464,6 +465,9 @@ export function WorkspacePanel(): React.JSX.Element {
           <Plus size={16} />
         </button>
         <LocalShellMenu />
+        {/* Window controls and app chrome share the tab bar's row: there is no
+            separate title bar to spend 40px on an empty strip. */}
+        <TitleBar />
       </TabStrip>
 
       {tabMenu && (

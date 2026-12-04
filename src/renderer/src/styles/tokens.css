@@ -224,7 +224,6 @@
   --shadow-lg: 0 18px 50px rgba(0, 0, 0, 0.5);
 
   /* Chrome */
-  --titlebar-h: 40px;
   /* Wide enough for a word under each icon. It was 52px when the rail was
      icons and tooltips only; a tooltip is not a label, because it costs a hover
      and cannot be read while deciding where to go.
@@ -235,7 +234,6 @@
      as on the machine it was measured on. A label that does not fit ellipsises,
      which is a worse outcome than four pixels of column. */
   --activitybar-w: 96px;
-  --statusbar-h: 24px;
 
   /* Layers. Every z-index in the renderer is one of these, so the order of
      things that can cover each other is readable in one place instead of being

@@ -8,8 +8,9 @@ import { useT } from '../../lib/i18n'
 /**
  * The window chrome: two app controls and the window buttons.
  *
- * The brand mark and the activity rail are gone; this bar is chrome, not a
- * place to say the product's name.
+ * It has no row of its own any more — the 40px strip above the workspace was
+ * almost entirely empty, so these controls ride at the end of the tab bar and
+ * the tab bar itself is the drag region.
  */
 export function TitleBar(): React.JSX.Element {
   const t = useT()
@@ -30,9 +31,7 @@ export function TitleBar(): React.JSX.Element {
   }
 
   return (
-    <div className="titlebar" style={isMac ? { paddingLeft: 78 } : undefined}>
-      <span className="spacer" style={{ flex: 1 }} />
-
+    <div className="titlebar-inline">
       <div className="titlebar-actions">
         <button
           className="win-btn"

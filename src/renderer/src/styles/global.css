@@ -75,7 +75,7 @@ button {
 /* ============================= App grid ============================= */
 .app {
   display: grid;
-  grid-template-rows: var(--titlebar-h) 1fr var(--statusbar-h);
+  grid-template-rows: 1fr;
   height: 100%;
 }
 /* Flex row (not grid): the main panel always fills the remaining width and
@@ -113,18 +113,17 @@ button {
   min-width: 0;
 }
 
-/* ============================= Title bar ============================= */
-.titlebar {
+/* ============================= Title bar =============================
+   There is no separate title row. The window controls and the two app
+   controls sit at the end of the tab bar, and the tab bar carries the drag
+   region the old 40px strip provided. */
+.titlebar-inline {
   display: flex;
+  flex: none;
   align-items: center;
-  gap: var(--sp-3);
-  padding: 0 var(--sp-2) 0 var(--sp-3);
-  background: var(--bg-sidebar);
-  border-bottom: 1px solid var(--border-subtle);
-  -webkit-app-region: drag;
-}
-.titlebar .no-drag {
-  -webkit-app-region: no-drag;
+  /* A sliver of draggable space between the last tab control and the window
+     buttons; the controls themselves opt out below. */
+  padding-left: var(--sp-3);
 }
 .brand {
   display: flex;
@@ -415,6 +414,19 @@ button {
   height: 38px;
   padding: 0 var(--sp-3);
   border-bottom: 1px solid var(--border-subtle);
+  /* Aligned with the tab bar beside it, which owns the window drag region. */
+  -webkit-app-region: drag;
+}
+/* macOS traffic lights sit over this corner now that the title row is gone. */
+:root[data-platform='darwin'] .sidebar-header {
+  padding-left: 78px;
+}
+:root[data-platform='darwin'] .app-body > .main:first-child .tabbar {
+  padding-left: 78px;
+}
+.sidebar-actions,
+.sidebar-actions .icon-btn {
+  -webkit-app-region: no-drag;
 }
 .sidebar-title {
   font-size: var(--fs-xs);
@@ -483,6 +495,7 @@ button {
   height: 100%;
   cursor: col-resize;
   z-index: var(--z-resizer);
+  -webkit-app-region: no-drag;
 }
 .resizer:hover,
 .resizer.dragging {
@@ -712,6 +725,17 @@ button {
   height: 38px;
   background: var(--bg-sidebar);
   border-bottom: 1px solid var(--border-subtle);
+  /* The window is frameless: this row is now the top of it, so the empty
+     space beside the tabs is what the window is dragged by. Every control in
+     it opts back out below. */
+  -webkit-app-region: drag;
+}
+.tab,
+.tab-new,
+.tab-overflow,
+.tabbar .titlebar-actions,
+.tabbar .win-controls {
+  -webkit-app-region: no-drag;
 }
 /* The scrolling half. Separate from .tabbar so the new-tab button and the
    overflow control stay pinned while the tabs themselves scroll under them —
@@ -1190,33 +1214,6 @@ button {
   margin: 0 -3px;
   height: auto;
   align-self: stretch;
-}
-
-/* ============================= Status bar ============================= */
-.statusbar {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-4);
-  padding: 0 var(--sp-3);
-  font-size: var(--fs-xs);
-  color: var(--text-muted);
-  background: var(--bg-sidebar);
-  border-top: 1px solid var(--border-subtle);
-}
-.statusbar .item {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.statusbar .accent {
-  color: var(--accent-ink);
-}
-.statusbar .spacer {
-  flex: 1;
-}
-.statusbar .state-dot {
-  /* The item's own gap already spaces it from the icon beside it. */
-  margin-right: 0;
 }
 
 /* ============================= Buttons ============================= */
@@ -2654,7 +2651,7 @@ details[open] > .disclosure-head .chev {
 .toasts {
   position: fixed;
   right: var(--sp-4);
-  bottom: calc(var(--statusbar-h) + var(--sp-3));
+  bottom: var(--sp-3);
   display: flex;
   flex-direction: column;
   gap: var(--sp-2);
@@ -2946,13 +2943,6 @@ body:has(.palette-scrim) .toasts:not(.in-slot) {
   font-weight: 650;
   margin: var(--sp-4) 0 var(--sp-1);
 }
-.statusbar .backup-warn {
-  color: var(--danger);
-  font-weight: 600;
-}
-.statusbar .backup-warn:hover {
-  background: var(--danger-soft);
-}
 /* Unread-style dot marking a pending backup on the Settings button. */
 /* Offset from the CENTRE rather than from the right edge: the button is wider
    than its icon now, and `right: 7px` put the dot in empty space a third of the
@@ -3167,10 +3157,6 @@ body:has(.palette-scrim) .toasts:not(.in-slot) {
   font-size: var(--fs-body);
   color: var(--text-muted);
   margin-bottom: 4px;
-}
-.statusbar .resource-alert {
-  color: var(--warn);
-  font-weight: 600;
 }
 
 /* ============================== Fleet totals ============================== */
@@ -3699,30 +3685,23 @@ body:has(.palette-scrim) .toasts:not(.in-slot) {
    .backup-warn: an available update is news, a host at 98% CPU is a problem,
    and the two must not read as equally urgent. Hence a dot and normal weight
    rather than an icon and 600. */
-.statusbar .update-indicator {
+.update-indicator {
   height: 18px;
   padding: 0 6px;
   border-radius: var(--r-sm);
   transition: background 0.12s, color 0.12s;
 }
-.statusbar .update-indicator:hover {
+.update-indicator:hover {
   background: var(--bg-hover);
   color: var(--text);
 }
 /* Only the states that need an answer from the user lift out of the muted
    status-bar grey. */
-.statusbar .update-indicator.pending {
+.update-indicator.pending {
   color: var(--text);
 }
-.statusbar .update-indicator.manual {
+.update-indicator.manual {
   color: var(--warn);
-}
-.update-dot {
-  width: 7px;
-  height: 7px;
-  flex: none;
-  border-radius: 50%;
-  background: var(--accent);
 }
 /* A download in flight is the one pending state with nothing to decide yet, so
    its dot is present but faded. */
@@ -3759,7 +3738,7 @@ body:has(.palette-scrim) .toasts:not(.in-slot) {
   opacity: 0.45;
   cursor: not-allowed;
 }
-:root[data-compact] .statusbar .update-indicator {
+:root[data-compact] .update-indicator {
   padding: 0 var(--sp-1);
   gap: var(--sp-1);
 }
@@ -6262,9 +6241,10 @@ body:has(.palette-scrim) .toasts:not(.in-slot) {
   align-items: center;
   gap: 5px;
   /* One line of text and nothing else; the shared 24px row left a visible
-     band of empty space above and below every name. */
-  height: 18px;
-  line-height: 1.25;
+     band of empty space above and below every name. 20px is the text plus a
+     little breathing room. */
+  height: 20px;
+  line-height: 1.3;
   padding-right: 6px;
   border-radius: 5px;
   color: var(--text-muted);
@@ -6462,12 +6442,12 @@ body:has(.palette-scrim) .toasts:not(.in-slot) {
 }
 /* The shared table's 8px of vertical padding was sized for report rows. This
    is a directory listing: every row is one short line, so the padding is
-   trimmed to a hair and the line height tightened, leaving rows barely taller
-   than their text. */
+   trimmed to a little breathing room and the line height tightened, leaving
+   rows only a little taller than their text. */
 .sftp-table tbody td {
-  padding-top: 1px;
-  padding-bottom: 1px;
-  line-height: 1.25;
+  padding-top: 2px;
+  padding-bottom: 2px;
+  line-height: 1.3;
 }
 .sftp-table .col-name {
   overflow: hidden;

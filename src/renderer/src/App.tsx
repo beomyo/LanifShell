@@ -3,9 +3,7 @@ import { useApp } from './store/app'
 import { initPersistence } from './store/persist'
 import { applyLanguage } from './lib/i18n'
 import { useHotkeys } from './hooks/useHotkeys'
-import { TitleBar } from './components/layout/TitleBar'
 import { Sidebar } from './components/layout/Sidebar'
-import { StatusBar } from './components/layout/StatusBar'
 import { WorkspacePanel } from './components/panel/WorkspacePanel'
 import { ActiveHostMetricsProvider } from './components/panel/ActiveHostMetrics'
 import { AddServerModal } from './components/connections/AddServerModal'
@@ -41,6 +39,14 @@ export default function App(): React.JSX.Element {
     void applyLanguage('zh-CN')
   }, [])
 
+  useEffect(() => {
+    // The title bar is gone, so macOS traffic lights now sit over the top row.
+    // CSS uses this to keep the sidebar header clear of them.
+    void window.lanifshell?.platform().then((p) => {
+      document.documentElement.setAttribute('data-platform', p)
+    })
+  }, [])
+
   const compact = useApp((s) => s.settings.compactDensity)
   useEffect(() => {
     document.documentElement.toggleAttribute('data-compact', compact)
@@ -65,14 +71,12 @@ export default function App(): React.JSX.Element {
 
   return (
     <div className="app">
-      <TitleBar />
       <div className="app-body">
         <ActiveHostMetricsProvider>
           <Sidebar />
           <WorkspacePanel />
         </ActiveHostMetricsProvider>
       </div>
-      <StatusBar />
 
       {modal === 'add-server' && <AddServerModal />}
       {modal === 'route-editor' && <RouteEditor />}

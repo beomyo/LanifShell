@@ -659,6 +659,11 @@ function parse(
       ? (inodeUsed / inodeTotal) * 100
       : null
 
+  // Read before the mount list is decorated: a `const` used inside the map
+  // below still runs before the line that declares it, and the whole sample
+  // dies on the temporal dead zone. Kept next to its only consumer.
+  const mountRoLines = section(text, 'MOUNTRO')
+  const readOnlyMounts = parseReadOnlyMounts(mountRoLines)
   // Item 47: every filesystem, deduped and with the pseudo ones dropped. An
   // empty list is `[]` and not null -- the section either answered or did not,
   // and `df -kPT` failing entirely leaves no rows, which parseMounts reports
@@ -697,8 +702,6 @@ function parse(
   const io = sumDiskIo(section(text, 'DISKSTATS'), section(text, 'BLOCKPHYS'))
   const vm = parseVmstat(section(text, 'VMSTAT'))
   const tcp = parseTcpSnmp(section(text, 'TCPSNMP'))
-  const mountRoLines = section(text, 'MOUNTRO')
-  const readOnlyMounts = parseReadOnlyMounts(mountRoLines)
 
   const uptime = parseFloat(section(text, 'UP')[0] ?? '0') || 0
   const hostname = section(text, 'HOST')[0] ?? ''

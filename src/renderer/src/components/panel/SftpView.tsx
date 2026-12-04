@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Folder,
   Upload,
@@ -10,7 +10,8 @@ import {
   Edit3,
   Trash2,
   Link2,
-  Ban,
+  Plus,
+  X,
   Loader2,
   TableProperties,
   HardDrive,
@@ -28,6 +29,7 @@ import { FileTypeIcon } from '../../lib/fileIcon'
 import { sshHopsFor } from '../../lib/ssh'
 import { LOCAL_TARGET } from '../../../../shared/execTarget'
 import { REMOTE_CWD_BOOTSTRAP } from '../../../../shared/shellIntegration'
+import { isAbsolutePath } from '../../../../shared/diskUsage'
 import { withVaultUnlock } from '../../lib/withVaultUnlock'
 import { classifyConnectionError, errorText } from '../../lib/connectionError'
 import { openSettings } from '../../store/nav'
@@ -117,17 +119,19 @@ const NAME_FLOOR = 140
 const OPEN_CONFIRM_BYTES = 1_000_000
 
 /**
- * Directories the disk analysis skips.
+ * Directories the disk analysis skips, by absolute path.
  *
- * Absolute paths, not bare names: excluding "mnt" while looking at `/` must
- * not also skip `/home/alice/mnt`. The list is a preference, so it lives in
- * localStorage rather than in the connection or the vault.
+ * Two lists rather than one bare-name list: "skip /mnt" must not also skip
+ * /home/alice/mnt, and a path worth skipping on one server is not necessarily
+ * worth skipping on every server. The global list applies everywhere; the
+ * per-server list is keyed by server id and applies to that target alone.
  */
-const EXCLUDED_KEY = 'lanifshell.disk.excluded'
+const GLOBAL_EXCLUSIONS_KEY = 'lanifshell.disk.excluded.global'
+const serverExclusionsKey = (id: string): string => `lanifshell.disk.excluded.server.${id}`
 
-function loadExcluded(): Set<string> {
+function loadList(key: string): Set<string> {
   try {
-    const raw = localStorage.getItem(EXCLUDED_KEY)
+    const raw = localStorage.getItem(key)
     if (!raw) return new Set()
     const parsed: unknown = JSON.parse(raw)
     return new Set(
@@ -135,6 +139,14 @@ function loadExcluded(): Set<string> {
     )
   } catch {
     return new Set()
+  }
+}
+
+function saveList(key: string, list: ReadonlySet<string>): void {
+  try {
+    localStorage.setItem(key, JSON.stringify([...list]))
+  } catch {
+    /* private mode or a full quota — the list still applies in this session */
   }
 }
 
@@ -474,15 +486,27 @@ function RealSftp({
    *  Off by default: analysing a directory walks the whole tree on the host,
    *  which nobody should pay for just by opening a folder. */
   const [analyzing, setAnalyzing] = useState(false)
-  /** Directories excluded from disk analysis, by absolute path. */
-  const [excluded, setExcluded] = useState<ReadonlySet<string>>(() => loadExcluded())
-  const [diskRowMenu, setDiskRowMenu] = useState<{
-    x: number
-    y: number
-    path: string
-    name: string
-    dir: boolean
-  } | null>(null)
+  /** The two exclusion lists, kept separately because they have two scopes. */
+  const serverKey = server?.id ?? 'local'
+  const [globalExcluded, setGlobalExcluded] = useState<ReadonlySet<string>>(() =>
+    loadList(GLOBAL_EXCLUSIONS_KEY)
+  )
+  const [serverExcluded, setServerExcluded] = useState<ReadonlySet<string>>(() =>
+    loadList(serverExclusionsKey(serverKey))
+  )
+  const [exclusionsOpen, setExclusionsOpen] = useState(false)
+  const [exclusionScope, setExclusionScope] = useState<'global' | 'server'>('server')
+  const [exclusionDraft, setExclusionDraft] = useState('')
+  const [exclusionError, setExclusionError] = useState<string | null>(null)
+
+  useEffect(() => {
+    setServerExcluded(loadList(serverExclusionsKey(serverKey)))
+  }, [serverKey])
+
+  const excluded = useMemo(
+    () => new Set([...globalExcluded, ...serverExcluded]),
+    [globalExcluded, serverExcluded]
+  )
   const [ctx, setCtx] = useState<{ x: number; y: number; entry: SftpEntry; names: string[] } | null>(null)
   // A right-click that did not land on a row: the empty part of the listing.
   const [blankCtx, setBlankCtx] = useState<{ x: number; y: number } | null>(null)
@@ -1643,18 +1667,40 @@ function RealSftp({
     setCtx({ x: ev.clientX, y: ev.clientY, entry, names })
   }
 
-  const toggleExcluded = (dirPath: string): void => {
-    setExcluded((prev) => {
-      const next = new Set(prev)
-      if (next.has(dirPath)) next.delete(dirPath)
-      else next.add(dirPath)
-      try {
-        localStorage.setItem(EXCLUDED_KEY, JSON.stringify([...next]))
-      } catch {
-        /* private mode or a full quota — the exclusion still applies now */
-      }
-      return next
-    })
+  const addExclusion = (): void => {
+    const path = exclusionDraft.trim()
+    if (!isAbsolutePath(path)) {
+      setExclusionError(t('panel.disk.exclusionInvalid'))
+      return
+    }
+    const list = exclusionScope === 'global' ? globalExcluded : serverExcluded
+    if (list.has(path)) {
+      setExclusionError(t('panel.disk.exclusionDuplicate'))
+      return
+    }
+    const next = new Set(list)
+    next.add(path)
+    if (exclusionScope === 'global') {
+      setGlobalExcluded(next)
+      saveList(GLOBAL_EXCLUSIONS_KEY, next)
+    } else {
+      setServerExcluded(next)
+      saveList(serverExclusionsKey(serverKey), next)
+    }
+    setExclusionDraft('')
+    setExclusionError(null)
+  }
+
+  const removeExclusion = (scope: 'global' | 'server', path: string): void => {
+    const next = new Set(scope === 'global' ? globalExcluded : serverExcluded)
+    next.delete(path)
+    if (scope === 'global') {
+      setGlobalExcluded(next)
+      saveList(GLOBAL_EXCLUSIONS_KEY, next)
+    } else {
+      setServerExcluded(next)
+      saveList(serverExclusionsKey(serverKey), next)
+    }
   }
 
   // One level of the tree. Only folders are cached (loadTree filters), so a
@@ -1870,9 +1916,15 @@ function RealSftp({
         <button
           className={clsx('icon-btn', analyzing && 'active')}
           aria-pressed={analyzing}
+          aria-haspopup="dialog"
           aria-label={t('panel.files.analyzeDisk')}
           title={t('panel.files.analyzeDiskHint')}
           onClick={() => setAnalyzing((v) => !v)}
+          onContextMenu={(ev) => {
+            ev.preventDefault()
+            setExclusionError(null)
+            setExclusionsOpen(true)
+          }}
         >
           <HardDrive size={15} />
         </button>
@@ -2023,22 +2075,12 @@ function RealSftp({
             ev.stopPropagation()
             if (depth === 0) {
               const match = entries.find((x) => x.name === entry.name)
-              if (match) {
-                openContextMenu(match, ev)
-                return
-              }
-            }
-            if (!entry.dir) {
-              setBlankCtx({ x: ev.clientX, y: ev.clientY })
+              if (match) openContextMenu(match, ev)
               return
             }
-            setDiskRowMenu({
-              x: ev.clientX,
-              y: ev.clientY,
-              path: entry.path,
-              name: entry.name,
-              dir: entry.dir
-            })
+            // Not a child of the open directory: the folder menu is relative to
+            // that directory, so only the background menu makes sense here.
+            setBlankCtx({ x: ev.clientX, y: ev.clientY })
           }}
         />
       ) : (
@@ -2230,57 +2272,7 @@ function RealSftp({
         </div>
       </div>
 
-      {ctx && (
-        <ContextMenu
-          x={ctx.x}
-          y={ctx.y}
-          entries={
-            analyzing && ctx.entry.dir && !ctx.entry.link
-              ? [
-                  ...menu(ctx.names),
-                  { separator: true, label: '' },
-                  excluded.has(join(path, ctx.entry.name))
-                    ? {
-                        label: t('panel.disk.include'),
-                        icon: <Ban size={14} />,
-                        onClick: () => toggleExcluded(join(path, ctx.entry.name))
-                      }
-                    : {
-                        label: t('panel.disk.exclude'),
-                        icon: <Ban size={14} />,
-                        onClick: () => toggleExcluded(join(path, ctx.entry.name))
-                      }
-                ]
-              : menu(ctx.names)
-          }
-          onClose={() => setCtx(null)}
-        />
-      )}
-
-      {diskRowMenu && (
-        <ContextMenu
-          x={diskRowMenu.x}
-          y={diskRowMenu.y}
-          onClose={() => setDiskRowMenu(null)}
-          entries={
-            diskRowMenu.dir
-              ? [
-                  excluded.has(diskRowMenu.path)
-                    ? {
-                        label: t('panel.disk.include'),
-                        icon: <Ban size={14} />,
-                        onClick: () => toggleExcluded(diskRowMenu.path)
-                      }
-                    : {
-                        label: t('panel.disk.exclude'),
-                        icon: <Ban size={14} />,
-                        onClick: () => toggleExcluded(diskRowMenu.path)
-                      }
-                ]
-              : []
-          }
-        />
-      )}
+      {ctx && <ContextMenu x={ctx.x} y={ctx.y} entries={menu(ctx.names)} onClose={() => setCtx(null)} />}
 
       {blankCtx && (
         <ContextMenu
@@ -2298,6 +2290,79 @@ function RealSftp({
             }
           ]}
         />
+      )}
+
+      {exclusionsOpen && (
+        <Modal
+          title={t('panel.disk.exclusionsTitle')}
+          subtitle={t('panel.disk.exclusionsSubtitle')}
+          onClose={() => setExclusionsOpen(false)}
+          cancelLabel={t('common.close')}
+        >
+          <div className="disk-excl">
+            <div className="segment">
+              {(['global', 'server'] as const).map((scope) => (
+                <button
+                  key={scope}
+                  className={clsx('seg-btn', exclusionScope === scope && 'active')}
+                  onClick={() => {
+                    setExclusionScope(scope)
+                    setExclusionError(null)
+                  }}
+                >
+                  {scope === 'global' ? t('panel.disk.scopeGlobal') : t('panel.disk.scopeServer')}
+                  <span className="count">
+                    {scope === 'global' ? globalExcluded.size : serverExcluded.size}
+                  </span>
+                </button>
+              ))}
+            </div>
+
+            <div className="row" style={{ gap: 6 }}>
+              <input
+                className="input mono"
+                value={exclusionDraft}
+                placeholder={t('panel.disk.exclusionPlaceholder')}
+                spellCheck={false}
+                onChange={(e) => {
+                  setExclusionDraft(e.target.value)
+                  setExclusionError(null)
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') addExclusion()
+                }}
+              />
+              <button className="btn sm primary" onClick={addExclusion}>
+                <Plus size={13} /> {t('panel.disk.addExclusion')}
+              </button>
+            </div>
+            {exclusionError && <span className="rp-small danger-text">{exclusionError}</span>}
+
+            <div className="disk-excl-list">
+              {[...(exclusionScope === 'global' ? globalExcluded : serverExcluded)]
+                .sort()
+                .map((p) => (
+                  <div className="disk-excl-row" key={p}>
+                    <span className="mono ellipsis" title={p}>
+                      {p}
+                    </span>
+                    <button
+                      className="icon-btn xs"
+                      title={t('panel.disk.removeExclusion')}
+                      onClick={() => removeExclusion(exclusionScope, p)}
+                    >
+                      <X size={12} />
+                    </button>
+                  </div>
+                ))}
+              {(exclusionScope === 'global' ? globalExcluded : serverExcluded).size === 0 && (
+                <span className="faint rp-small">{t('panel.disk.exclusionsEmpty')}</span>
+              )}
+            </div>
+
+            <span className="faint rp-small">{t('panel.disk.exclusionsHint')}</span>
+          </div>
+        </Modal>
       )}
 
       {deleteAsk &&

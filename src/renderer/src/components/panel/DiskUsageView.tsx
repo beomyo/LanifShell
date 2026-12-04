@@ -351,59 +351,49 @@ export function DiskUsageView({
   const walk = (dir: string, depth: number, inherited?: string): void => {
     const state = dirs[dir]
     if (!state) return
-    const ordered = sortEntries(state.entries.filter((e) => match(e.name)), sortKey, sortDesc)
+    const ordered = sortEntries(
+      state.entries.filter((e) => !isSkipped(e) && match(e.name)),
+      sortKey,
+      sortDesc
+    )
     const shown = ordered.slice(0, MAX_ROWS)
     const parentTotal = state.entries.reduce(
       (sum, e) => sum + (isSkipped(e) ? 0 : (e.size ?? 0)),
       0
     )
     for (const e of shown) {
-      const skipped = isSkipped(e)
-      const open = e.dir && !skipped && expanded.has(e.path)
+      const open = e.dir && expanded.has(e.path)
       const swatch = depth === 0 ? swatchFor(e.path) : inherited ?? swatchFor(e.path)
-      const pct = e.size !== null && !skipped && parentTotal > 0 ? (e.size / parentTotal) * 100 : 0
+      const pct = e.size !== null && parentTotal > 0 ? (e.size / parentTotal) * 100 : 0
       rows.push(
         <div
           key={e.path}
-          className={clsx('disk-row', e.dir && 'dir', open && 'open', skipped && 'excluded')}
+          className={clsx('disk-row', e.dir && 'dir', open && 'open')}
           style={{ paddingLeft: 6 + depth * 16 }}
-          onClick={() => {
-            if (!skipped) toggle(e)
-          }}
+          onClick={() => toggle(e)}
           onContextMenu={(ev) => onRowMenu?.(e, depth, ev)}
-          title={skipped ? t('panel.disk.excludedHint') : e.path}
+          title={e.path}
         >
           <span className="disk-chev">
-            {e.dir && !skipped ? open ? <ChevronDown size={13} /> : <ChevronRight size={13} /> : null}
+            {e.dir ? open ? <ChevronDown size={13} /> : <ChevronRight size={13} /> : null}
           </span>
-          <span
-            className="disk-file-icon"
-            style={e.dir && !skipped ? { color: swatch } : undefined}
-          >
+          <span className="disk-file-icon" style={e.dir ? { color: swatch } : undefined}>
             {e.dir ? <Folder size={14} /> : <FileIcon size={14} />}
           </span>
           <span className="disk-name">{e.name}</span>
           <span className="disk-bar">
-            {e.size !== null && !skipped && (
+            {e.size !== null && (
               <span style={{ width: `${Math.min(100, pct)}%`, background: swatch }} />
             )}
           </span>
           <span className="disk-size mono">
-            {skipped ? (
-              t('panel.disk.excluded')
-            ) : e.size !== null ? (
-              bytes(e.size)
-            ) : e.measureError ? (
-              '—'
-            ) : (
-              <Loader2 size={11} className="spin" />
-            )}
+            {e.size !== null ? bytes(e.size) : e.measureError ? '—' : <Loader2 size={11} className="spin" />}
           </span>
           <span className="disk-mtime mono">{shortTime(e.mtime)}</span>
-          <span className="disk-count mono">{skipped ? '—' : (e.files ?? '—')}</span>
-          <span className="disk-count mono">{skipped ? '—' : (e.folders ?? '—')}</span>
+          <span className="disk-count mono">{e.files ?? '—'}</span>
+          <span className="disk-count mono">{e.folders ?? '—'}</span>
           <span className={clsx('disk-pct mono', pct >= 10 ? '' : 'faint')}>
-            {skipped || e.size === null ? '—' : `${pct.toFixed(1)}%`}
+            {e.size !== null ? `${pct.toFixed(1)}%` : '—'}
           </span>
         </div>
       )

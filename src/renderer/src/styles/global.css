@@ -7331,15 +7331,6 @@ body:has(.palette-scrim) .toasts:not(.in-slot) {
 .disk-row:hover {
   background: var(--bg-hover);
 }
-.disk-row.excluded {
-  color: var(--text-faint);
-}
-.disk-row.excluded:hover {
-  background: transparent;
-}
-.disk-row.excluded .disk-name {
-  font-style: italic;
-}
 .disk-chev {
   display: grid;
   flex: none;
@@ -7426,6 +7417,42 @@ body:has(.palette-scrim) .toasts:not(.in-slot) {
 }
 .disk-note-text {
   font-size: var(--fs-xs);
+}
+/* Exclusion lists: one path per row, removable from the right. */
+.disk-excl {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+}
+.disk-excl-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 34px;
+  max-height: 220px;
+  overflow-y: auto;
+  padding: 6px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+}
+.disk-excl-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 26px;
+  padding: 0 4px 0 8px;
+  border-radius: 4px;
+}
+.disk-excl-row:hover {
+  background: var(--bg-hover);
+}
+.disk-excl-row .mono {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* The view body's panels stack a fixed header over a scrolling body; without

@@ -120,14 +120,26 @@ export function SidebarMonitor(): React.JSX.Element | null {
                 <span className="row" style={{ gap: 4 }}>
                   {s.icon} {s.label}
                 </span>
-                <b className="mono" style={{ color: tone(s.pct) }}>
+                <b
+                  className="mono"
+                  style={{ color: s.key === 'disk' ? 'var(--ok)' : tone(s.pct) }}
+                >
                   {s.pct.toFixed(0)}%
                 </b>
               </div>
               <div className="ms-bar">
-                <span style={{ width: `${Math.min(100, s.pct)}%`, background: tone(s.pct) }} />
+                <span
+                  style={{
+                    width: `${Math.min(100, s.pct)}%`,
+                    background: s.key === 'disk' ? 'var(--ok)' : tone(s.pct)
+                  }}
+                />
               </div>
-              <Sparkline data={s.history} color={tone(s.pct)} height={14} />
+              <Sparkline
+                data={s.history}
+                color={s.key === 'disk' ? 'var(--ok)' : tone(s.pct)}
+                height={14}
+              />
               {detailFor(s.key) && (
                 <span className="sm-card-detail mono" title={detailFor(s.key)}>
                   {detailFor(s.key)}

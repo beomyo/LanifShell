@@ -6646,7 +6646,8 @@ body:has(.palette-scrim) .toasts:not(.in-slot) {
     'files'
     'services'
     'network'
-    'ports';
+    'ports'
+    'docker';
   align-items: start;
   gap: 10px;
   width: 100%;
@@ -6684,6 +6685,19 @@ body:has(.palette-scrim) .toasts:not(.in-slot) {
 .mon-ports {
   grid-area: ports;
 }
+.mon-docker {
+  grid-area: docker;
+}
+.mon-docker-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 340px;
+  overflow-y: auto;
+}
+.mon-docker .rp-empty {
+  padding: 18px 12px;
+}
 @container monitor (min-width: 760px) {
   .mon-layout {
     grid-template-columns: repeat(12, minmax(0, 1fr));
@@ -6692,7 +6706,8 @@ body:has(.palette-scrim) .toasts:not(.in-slot) {
       'info info info info info info info info info info info info'
       'files files files files files files network network network network network network'
       'services services services services services services services services services services services services'
-      'ports ports ports ports ports ports ports ports ports ports ports ports';
+      'ports ports ports ports ports ports ports ports ports ports ports ports'
+      'docker docker docker docker docker docker docker docker docker docker docker docker';
   }
 }
 @container monitor (min-width: 1180px) {
@@ -6701,7 +6716,8 @@ body:has(.palette-scrim) .toasts:not(.in-slot) {
       'overview overview overview overview overview overview overview overview overview overview overview overview'
       'info info info info info info info info info info info info'
       'files files files files files files network network network network network network'
-      'services services services services services services ports ports ports ports ports ports';
+      'services services services services services services ports ports ports ports ports ports'
+      'docker docker docker docker docker docker docker docker docker docker docker docker';
   }
 }
 /* A card's own list scrolls, so a host with forty mounts or three hundred
@@ -7180,6 +7196,212 @@ body:has(.palette-scrim) .toasts:not(.in-slot) {
    show. */
 .workspace-alt .rp-body > * {
   flex-shrink: 0;
+}
+
+/* ===================== Disk usage in the Files pane =====================
+   The listing area scrolls; the analysis is a block inside it. Its own header
+   sticks to the top of that scroll while a deep tree is read. */
+.disk-inline {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+  container-type: inline-size;
+}
+.disk-summary {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--fs-sm);
+}
+.disk-path {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.disk-total {
+  font-weight: 600;
+}
+/* The directory divided between its largest children, Treemap-style but one
+   row high: identity comes from the same colour in the tree below. */
+.disk-map {
+  display: flex;
+  flex: none;
+  width: 100%;
+  height: 14px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--bg-card);
+}
+.disk-map-seg {
+  height: 100%;
+  min-width: 1px;
+}
+.disk-map-seg + .disk-map-seg {
+  box-shadow: inset 1px 0 0 rgba(0, 0, 0, 0.28);
+}
+.disk-map-seg.other {
+  opacity: 0.5;
+}
+.disk-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 8px 0 6px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-panel);
+  color: var(--text-faint);
+  font-size: var(--fs-xs);
+}
+.disk-th {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 100%;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  white-space: nowrap;
+}
+.disk-th:hover {
+  color: var(--text);
+}
+.disk-name-th {
+  flex: 1 1 auto;
+  min-width: 0;
+  text-align: left;
+}
+.disk-size-th {
+  flex: none;
+  width: 78px;
+  justify-content: flex-end;
+}
+.disk-mtime-th {
+  flex: none;
+  width: 116px;
+  justify-content: flex-end;
+}
+.disk-count-th {
+  flex: none;
+  width: 62px;
+  justify-content: flex-end;
+}
+.disk-pct-th {
+  flex: none;
+  width: 50px;
+  justify-content: flex-end;
+  cursor: default;
+}
+.disk-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding-right: 8px;
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: var(--fs-sm);
+  cursor: default;
+  user-select: none;
+}
+.disk-row.dir {
+  cursor: pointer;
+}
+.disk-row:hover {
+  background: var(--bg-hover);
+}
+.disk-chev {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 14px;
+  color: var(--text-faint);
+}
+.disk-file-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  color: var(--text-faint);
+}
+.disk-name {
+  flex: 1 1 40%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.disk-bar {
+  flex: 0 1 22%;
+  min-width: 48px;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--bg-card);
+}
+.disk-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+}
+.disk-size {
+  flex: none;
+  width: 78px;
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+  text-align: right;
+}
+.disk-mtime {
+  flex: none;
+  width: 116px;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+  text-align: right;
+  white-space: nowrap;
+}
+.disk-count {
+  flex: none;
+  width: 62px;
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+  text-align: right;
+}
+.disk-pct {
+  flex: none;
+  width: 50px;
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+  text-align: right;
+}
+/* A split pane cannot hold five numeric columns beside a name and a bar.
+   Shed the least consulted ones first, keeping the name, size and share. */
+@container (max-width: 760px) {
+  .disk-mtime,
+  .disk-mtime-th {
+    display: none;
+  }
+}
+@container (max-width: 560px) {
+  .disk-count,
+  .disk-count-th {
+    display: none;
+  }
+}
+.disk-note {
+  height: 20px;
+  gap: 6px;
+  color: var(--text-faint);
+  font-size: var(--fs-xs);
+  cursor: default;
+}
+.disk-note-text {
+  font-size: var(--fs-xs);
 }
 
 /* The view body's panels stack a fixed header over a scrolling body; without

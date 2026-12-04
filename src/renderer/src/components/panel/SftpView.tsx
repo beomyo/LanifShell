@@ -12,6 +12,7 @@ import {
   Link2,
   Loader2,
   TableProperties,
+  HardDrive,
   ArrowUp,
   ArrowDown,
   AlertTriangle, CornerLeftUp
@@ -33,6 +34,7 @@ import type { Server } from '../../types'
 import type { SftpEntry, SftpProgress, SftpResult, SftpUploadSummary, SshAuth } from '../../../../shared/ssh'
 import { bridgeOn } from '../../lib/bridge'
 import { EmptyState } from '../common/EmptyState'
+import { DiskUsageView } from './DiskUsageView'
 import { t as tr, useT } from '../../lib/i18n'
 import type { MessageKey } from '../../../../shared/i18n'
 
@@ -445,6 +447,10 @@ function RealSftp({
     return () => ro.disconnect()
   }, [connected])
   const [query, setQuery] = useState('')
+  /** Whether the listing shows disk usage instead of plain file metadata.
+   *  Off by default: analysing a directory walks the whole tree on the host,
+   *  which nobody should pay for just by opening a folder. */
+  const [analyzing, setAnalyzing] = useState(false)
   const [ctx, setCtx] = useState<{ x: number; y: number; entry: SftpEntry; names: string[] } | null>(null)
   // A right-click that did not land on a row: the empty part of the listing.
   const [blankCtx, setBlankCtx] = useState<{ x: number; y: number } | null>(null)
@@ -1776,7 +1782,7 @@ function RealSftp({
             to the eye, and the click still lands — on the reason, and on the
             one setting that fixes it. */}
         <button
-          className={clsx('btn sm', following && 'primary')}
+          className={clsx('icon-btn', following && 'active')}
           style={follow.can ? undefined : { opacity: 0.45 }}
           aria-disabled={!follow.can}
           aria-label={t('panel.files.follow.label')}
@@ -1811,6 +1817,18 @@ function RealSftp({
           }}
         >
           <Link2 size={15} />
+        </button>
+        {/* Disk analysis for this folder. Off is the plain browser; on
+            replaces the listing with sizes read by `du` on the host. Icon
+            only, because the toolbar row is already full. */}
+        <button
+          className={clsx('icon-btn', analyzing && 'active')}
+          aria-pressed={analyzing}
+          aria-label={t('panel.files.analyzeDisk')}
+          title={t('panel.files.analyzeDiskHint')}
+          onClick={() => setAnalyzing((v) => !v)}
+        >
+          <HardDrive size={15} />
         </button>
         {/* Column picker. The checks decide what is shown; the headers
             themselves are the drag handles for order. */}
@@ -1948,6 +1966,28 @@ function RealSftp({
           }}
         >
 
+      {analyzing ? (
+        <DiskUsageView
+          server={server}
+          root={path}
+          query={query}
+          onRowMenu={(entry, depth, ev) => {
+            if (depth > 0) {
+              // The row is not a child of the open directory, and every action
+              // in the folder menu is relative to that directory. Acting on the
+              // same-named entry one level up would be the wrong file; the
+              // background menu is the honest answer here.
+              ev.preventDefault()
+              ev.stopPropagation()
+              setBlankCtx({ x: ev.clientX, y: ev.clientY })
+              return
+            }
+            const match = entries.find((x) => x.name === entry.name)
+            if (match) openContextMenu(match, ev)
+          }}
+        />
+      ) : (
+        <>
       {loading && (
         <div className="empty" style={{ height: 200 }}>
           <Loader2 size={22} className="spin" />
@@ -2129,6 +2169,8 @@ function RealSftp({
             )}
           </tbody>
         </table>
+      )}
+        </>
       )}
         </div>
       </div>

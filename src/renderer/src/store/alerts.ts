@@ -6,11 +6,9 @@ import {
   type MaintenanceWindow
 } from '../../../shared/maintenance'
 import { onServerForgotten } from './serverCleanup'
-import { DISK_DANGER, isDiskCritical } from '../../../shared/hostHealth'
 // The certificate line and its comparison, taken from the module that owns the
-// reading rather than restated here — the discipline `isDiskCritical` set. An
-// alert firing at a different number from the panel it sends you to is worse
-// than no alert.
+// reading rather than restated here. An alert firing at a different number from
+// the panel it sends you to is worse than no alert.
 import { ERROR_RATE_DEFAULT_THRESHOLD } from '../../../shared/errorRate'
 import { CERT_EXPIRY_DAYS, isCertificateExpiringSoon } from '../../../shared/posture'
 import { EVENT_ALERT_KINDS } from '../../../shared/webhook'
@@ -2060,13 +2058,10 @@ export function checkResourceAlerts(serverId: string, serverName: string, s: Res
   if (s.ram !== null) {
     evaluate(serverId, serverName, 'ram', s.ram, threshold, now, s.ram >= line)
   }
-  // Fixed at DISK_DANGER rather than the configurable threshold: this is the
-  // number the Fleet Monitor colours a bar red at and lists a host under, and
-  // an alert that fired at a different number from the screen it sends you to
-  // is worse than no alert. isDiskCritical is that number's only comparison.
-  if (s.disk !== null) {
-    evaluate(serverId, serverName, 'disk', s.disk, DISK_DANGER, now, isDiskCritical(s.disk))
-  }
+  // Disk usage is deliberately not evaluated. A partition filling up is a
+  // reading the monitor shows, not something this app is entitled to interrupt
+  // someone about: the gauge stays green at every percentage, and there is no
+  // raised alert for a nearly full filesystem any more.
   if (s.inode !== null) {
     evaluate(serverId, serverName, 'inode', s.inode, INODE_DANGER, now, isInodeCritical(s.inode))
   }

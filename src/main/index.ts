@@ -79,6 +79,7 @@ import {
 } from './services/sftp'
 import { metricsSample, metricsDisconnect, metricsDisposeAll } from './services/metrics'
 import { HostFactsReader } from './services/hostFacts'
+import { DiskUsageReader } from './services/diskUsage'
 import { FleetSampler, fleetCached, setActiveFleetSampler } from './services/fleetSampler'
 import type { AutoStartSettings, AutoStartState } from '../shared/autostart'
 import { pruneJsonl } from './services/jsonlPrune'
@@ -2115,6 +2116,10 @@ const targetExecQuiet = (
 // It does NOT go through metrics.ts's exec, which discards the exit code —
 // three of the probes inside the collector use exit status as their API.
 const hostFactsReader = new HostFactsReader({ exec: targetExecQuiet })
+// Directory sizes, read one level at a time with `du`. Same transport and the
+// same on-demand reasoning as the process table: nobody pays for a walk of a
+// home directory until they open the disk panel and point it somewhere.
+const diskUsageReader = new DiskUsageReader({ exec: targetExecQuiet })
 
 /**
  * The connection config for an ON-DEMAND host read.
@@ -2418,6 +2423,15 @@ ipcMain.handle('fleet:listening-ports', (_e, cfg: unknown) =>
 // otherwise ride shares the connection a terminal types over.
 ipcMain.handle('fleet:processes', (_e, cfg: unknown) =>
   hostFactsReader.processes(onDemandTarget(cfg))
+)
+// Directory sizes for the Files pane, in two calls: the names of a folder's
+// children arrive in one fast depth-1 read, then each child is sized by its
+// own call so a large tree fills in row by row instead of timing out whole.
+ipcMain.handle('fleet:disk-list', (_e, cfg: unknown, path: unknown) =>
+  diskUsageReader.list(onDemandTarget(cfg), typeof path === 'string' ? path : null)
+)
+ipcMain.handle('fleet:disk-measure', (_e, cfg: unknown, path: unknown) =>
+  diskUsageReader.measure(onDemandTarget(cfg), typeof path === 'string' ? path : null)
 )
 // Killing one process. The pid is narrowed to a positive integer in the
 // reader, and the command it builds is the only thing that reaches a shell.

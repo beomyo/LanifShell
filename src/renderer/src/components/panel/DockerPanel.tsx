@@ -38,7 +38,14 @@ const live = (c: DockerContainer): boolean => c.state === 'running' || c.state =
  * between "I just started something" and "stop typing over me". Logs are only
  * fetched when a row is opened, and only once per open.
  */
-export function DockerPanel({ visible = true }: { visible?: boolean }): React.JSX.Element {
+export function DockerPanel({
+  visible = true,
+  embedded = false
+}: {
+  visible?: boolean
+  /** Rendered as a card inside the host monitor rather than as its own view. */
+  embedded?: boolean
+}): React.JSX.Element {
   const t = useT()
   const { server } = useActiveHost()
   const [probe, setProbe] = useState<DockerProbe | null>(null)
@@ -127,6 +134,94 @@ export function DockerPanel({ visible = true }: { visible?: boolean }): React.JS
     [server]
   )
 
+  const body = (
+    <>
+      {!server && <div className="rp-empty">打开一个会话后查看其容器。</div>}
+      {server && !real && <div className="rp-empty">演示服务器不读取 Docker。</div>}
+      {server && real && loading && !probe && (
+        <div className="rp-empty">
+          <Loader2 size={18} className="spin" />
+        </div>
+      )}
+      {probe && !probe.ok && (
+        <div className="rp-error">
+          <AlertTriangle size={13} />
+          <span>{DOCKER_FAILURE_HELP[probe.reason] ?? probe.detail}</span>
+          <span className="faint mono rp-small">{probe.detail}</span>
+        </div>
+      )}
+      {probe?.ok && probe.containers.length === 0 && (
+        <div className="rp-empty">没有容器。</div>
+      )}
+      {probe?.ok &&
+        probe.containers.map((c) => {
+          const isOpen = openLog === c.id
+          return (
+            <section className="rp-card docker-row" key={c.id}>
+              <div className="docker-line">
+                <span className={clsx('status-dot', live(c) ? 'online' : 'offline')} />
+                <span className="docker-name mono ellipsis" title={c.name}>
+                  {c.name}
+                </span>
+                <span className="faint rp-small ellipsis" title={c.image}>
+                  {c.image}
+                </span>
+              </div>
+              <div className="docker-sub faint rp-small">
+                {c.status}
+                {c.ports ? ` · ${c.ports}` : ''}
+              </div>
+              <div className="docker-actions">
+                {live(c) ? (
+                  <>
+                    <button className="btn sm" disabled={busy === c.id} onClick={() => void act(c, 'stop')}>
+                      <Square size={11} /> 停止
+                    </button>
+                    <button className="btn sm" disabled={busy === c.id} onClick={() => void act(c, 'restart')}>
+                      <RotateCw size={11} /> 重启
+                    </button>
+                  </>
+                ) : (
+                  <button className="btn sm" disabled={busy === c.id} onClick={() => void act(c, 'start')}>
+                    <Play size={11} /> 启动
+                  </button>
+                )}
+                <button
+                  className="btn sm"
+                  onClick={() => setOpenLog(isOpen ? null : c.id)}
+                  title="查看日志"
+                >
+                  <TerminalSquare size={11} /> 日志
+                  {isOpen ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
+                </button>
+              </div>
+              {isOpen && (
+                <pre className="log-drawer docker-log">
+                  {logs[c.id] ?? '正在读取日志…'}
+                </pre>
+              )}
+            </section>
+          )
+        })}
+    </>
+  )
+
+  if (embedded) {
+    return (
+      <section className="rp-card mon-docker">
+        <h4>
+          <Container size={13} /> Docker
+          <span className="spacer" />
+          {probe?.ok && probe.version && <span className="faint mono rp-small">{probe.version}</span>}
+          <button className="icon-btn xs" title={t('common.refresh')} onClick={() => setNonce((n) => n + 1)}>
+            <RefreshCw size={13} className={loading ? 'spin' : undefined} />
+          </button>
+        </h4>
+        <div className="mon-docker-body">{body}</div>
+      </section>
+    )
+  }
+
   return (
     <div className="center-panel docker-panel">
       <div className="rp-head">
@@ -140,75 +235,7 @@ export function DockerPanel({ visible = true }: { visible?: boolean }): React.JS
         </button>
       </div>
 
-      <div className="rp-body">
-        {!server && <div className="rp-empty">打开一个会话后查看其容器。</div>}
-        {server && !real && <div className="rp-empty">演示服务器不读取 Docker。</div>}
-        {server && real && loading && !probe && (
-          <div className="rp-empty">
-            <Loader2 size={18} className="spin" />
-          </div>
-        )}
-        {probe && !probe.ok && (
-          <div className="rp-error">
-            <AlertTriangle size={13} />
-            <span>{DOCKER_FAILURE_HELP[probe.reason] ?? probe.detail}</span>
-            <span className="faint mono rp-small">{probe.detail}</span>
-          </div>
-        )}
-        {probe?.ok && probe.containers.length === 0 && (
-          <div className="rp-empty">没有容器。</div>
-        )}
-        {probe?.ok &&
-          probe.containers.map((c) => {
-            const isOpen = openLog === c.id
-            return (
-              <section className="rp-card docker-row" key={c.id}>
-                <div className="docker-line">
-                  <span className={clsx('status-dot', live(c) ? 'online' : 'offline')} />
-                  <span className="docker-name mono ellipsis" title={c.name}>
-                    {c.name}
-                  </span>
-                  <span className="faint rp-small ellipsis" title={c.image}>
-                    {c.image}
-                  </span>
-                </div>
-                <div className="docker-sub faint rp-small">
-                  {c.status}
-                  {c.ports ? ` · ${c.ports}` : ''}
-                </div>
-                <div className="docker-actions">
-                  {live(c) ? (
-                    <>
-                      <button className="btn sm" disabled={busy === c.id} onClick={() => void act(c, 'stop')}>
-                        <Square size={11} /> 停止
-                      </button>
-                      <button className="btn sm" disabled={busy === c.id} onClick={() => void act(c, 'restart')}>
-                        <RotateCw size={11} /> 重启
-                      </button>
-                    </>
-                  ) : (
-                    <button className="btn sm" disabled={busy === c.id} onClick={() => void act(c, 'start')}>
-                      <Play size={11} /> 启动
-                    </button>
-                  )}
-                  <button
-                    className="btn sm"
-                    onClick={() => setOpenLog(isOpen ? null : c.id)}
-                    title="查看日志"
-                  >
-                    <TerminalSquare size={11} /> 日志
-                    {isOpen ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
-                  </button>
-                </div>
-                {isOpen && (
-                  <pre className="log-drawer docker-log">
-                    {logs[c.id] ?? '正在读取日志…'}
-                  </pre>
-                )}
-              </section>
-            )
-          })}
-      </div>
+      <div className="rp-body">{body}</div>
     </div>
   )
 }

@@ -12,6 +12,7 @@ import {
   X
 } from 'lucide-react'
 import { Sparkline } from '../common/Sparkline'
+import { DockerPanel } from './DockerPanel'
 import { useActiveHost } from './ActiveHostMetrics'
 import { useFleet } from '../../store/fleet'
 import { useApp } from '../../store/app'
@@ -327,6 +328,11 @@ export function MonitorPanel({ visible = true }: { visible?: boolean }): React.J
   const cpuVal = m?.cpu ?? 0
   const ramVal = m?.ram ?? 0
   const diskVal = m?.disk ?? 0
+  // Disk usage is reported, never graded. A nearly full partition is still a
+  // number someone may need to read calmly, so it stays green at every level
+  // instead of turning amber and red as it fills.
+  const kpiTone = (key: string, value: number): string =>
+    key === 'disk' ? 'var(--ok)' : tone(value)
   const kpis = [
     {
       key: 'cpu',
@@ -360,14 +366,6 @@ export function MonitorPanel({ visible = true }: { visible?: boolean }): React.J
     alerts.push({
       key: 'services',
       text: t('panel.monitor.alert.failed', { count: failedServices.length }),
-      tone: 'danger'
-    })
-  }
-  const hotMount = mounts.find((mt) => mt.usedPercent >= 90)
-  if (hotMount) {
-    alerts.push({
-      key: 'disk',
-      text: t('panel.monitor.alert.disk', { mount: hotMount.mount, pct: hotMount.usedPercent }),
       tone: 'danger'
     })
   }
@@ -441,15 +439,20 @@ export function MonitorPanel({ visible = true }: { visible?: boolean }): React.J
               <div className="mon-kpi" key={k.key}>
                 <div className="mon-kpi-head">
                   <span>{k.label}</span>
-                  <b className="mono" style={{ color: tone(k.value) }}>
+                  <b className="mono" style={{ color: kpiTone(k.key, k.value) }}>
                     {k.value.toFixed(0)}%
                   </b>
                 </div>
                 <div className="mon-bar">
-                  <span style={{ width: `${Math.min(100, Math.max(0, k.value))}%`, background: tone(k.value) }} />
+                  <span
+                    style={{
+                      width: `${Math.min(100, Math.max(0, k.value))}%`,
+                      background: kpiTone(k.key, k.value)
+                    }}
+                  />
                 </div>
                 {k.detail && <span className="mon-kpi-detail mono" title={k.detail}>{k.detail}</span>}
-                <Sparkline data={k.history} color={tone(k.value)} height={28} />
+                <Sparkline data={k.history} color={kpiTone(k.key, k.value)} height={28} />
               </div>
             ))}
             <div className="mon-kpi">
@@ -562,30 +565,19 @@ export function MonitorPanel({ visible = true }: { visible?: boolean }): React.J
                     <span className="mon-kpi-detail mono">
                       {bytes(mt.usedKb * 1024)} / {bytes(mt.totalKb * 1024)}
                     </span>
-                    <span
-                      className={clsx(
-                        'chip',
-                        mt.usedPercent >= 90 && 'danger',
-                        mt.usedPercent >= 75 && mt.usedPercent < 90 && 'warn'
-                      )}
-                    >
-                      {mt.usedPercent}%
-                    </span>
+                    <span className="chip ok">{mt.usedPercent}%</span>
                   </div>
                   <div className="mon-bar">
                     <span
                       style={{
                         width: `${Math.min(100, Math.max(0, mt.usedPercent))}%`,
-                        background: tone(mt.usedPercent)
+                        background: 'var(--ok)'
                       }}
                     />
                   </div>
                   {mt.inodesUsedPercent !== null && (
                     <span
-                      className={clsx(
-                        'mon-sub mono',
-                        mt.inodesUsedPercent >= 90 && 'danger-text'
-                      )}
+                      className="mon-sub mono"
                       title={t('panel.monitor.inodeHint')}
                     >
                       {t('panel.monitor.inodesShort', {
@@ -749,8 +741,7 @@ export function MonitorPanel({ visible = true }: { visible?: boolean }): React.J
           </section>
         )}
 
-        {ports !== null && (
-          <section className="rp-card mon-ports">
+        {ports !== null && (          <section className="rp-card mon-ports">
             <h4>
               {t('panel.monitor.listeningPorts')}
               <span className="spacer" />
@@ -828,6 +819,10 @@ export function MonitorPanel({ visible = true }: { visible?: boolean }): React.J
             )}
           </section>
         )}
+
+        {/* Containers used to have a tab of their own. They are part of what
+            this host is doing, so they live on the same dashboard, last. */}
+        <DockerPanel embedded visible={visible} />
         </div>
       </div>
     </div>

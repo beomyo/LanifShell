@@ -167,6 +167,7 @@ import type { StorageLayout } from '../shared/storageLayout'
 import type { NetworkInfo } from '../shared/network'
 import type { ListeningPortsInfo } from '../shared/listeningPorts'
 import type { RemoteProcessesInfo } from '../shared/remoteProcesses'
+import type { DiskUsageListing, DiskUsageMeasure } from '../shared/diskUsage'
 import type { SysInfo } from '../shared/sysinfo'
 import type { RdpDesktopSize, RdpTicketResult } from '../shared/rdp'
 import type { TunnelConfig, TunnelResult, TunnelSshConfig, TunnelStatus } from '../shared/tunnel'
@@ -1556,6 +1557,19 @@ const api = {
     /** Every process on the host, for the monitor behind the memory card. */
     processes: (cfg: OnDemandTarget): Promise<RemoteProcessesInfo | { error: string }> =>
       ipcRenderer.invoke('fleet:processes', cfg),
+    /** The children of one directory, without sizes: fast enough to show the
+     *  rows before the expensive part starts. */
+    diskList: (
+      cfg: OnDemandTarget,
+      path: string
+    ): Promise<DiskUsageListing | { error: string }> =>
+      ipcRenderer.invoke('fleet:disk-list', cfg, path),
+    /** Size one child. Called per row so a huge directory builds up gradually. */
+    diskMeasure: (
+      cfg: OnDemandTarget,
+      path: string
+    ): Promise<DiskUsageMeasure | { error: string }> =>
+      ipcRenderer.invoke('fleet:disk-measure', cfg, path),
     /** SIGKILL one pid. */
     killProcess: (cfg: OnDemandTarget, pid: number, force?: boolean): Promise<{ ok: boolean; error?: string }> =>
       ipcRenderer.invoke('fleet:kill-process', cfg, pid, force === true),

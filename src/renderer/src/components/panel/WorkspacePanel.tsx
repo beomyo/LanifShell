@@ -16,7 +16,6 @@ import {
   Monitor as MonitorIcon,
   Activity,
   ListTree,
-  Container,
   HardDrive,
   Box,
   Download
@@ -42,7 +41,6 @@ import { SftpView } from './SftpView'
 import { RdpView } from './RdpView'
 import { MonitorPanel } from './MonitorPanel'
 import { ProcessPanel } from './ProcessPanel'
-import { DockerPanel } from './DockerPanel'
 import type { Server, Tab } from '../../types'
 import { useUi, type CenterView } from '../../store/ui'
 import { useT } from '../../lib/i18n'
@@ -489,8 +487,7 @@ export function WorkspacePanel(): React.JSX.Element {
               [
                 { id: 'terminal', label: tr('panel.view.terminal'), icon: <TerminalIcon size={14} /> },
                 { id: 'monitor', label: tr('panel.monitorStrip.title'), icon: <Activity size={14} /> },
-                { id: 'processes', label: tr('panel.processes.button'), icon: <ListTree size={14} /> },
-                { id: 'docker', label: 'Docker', icon: <Container size={14} /> }
+                { id: 'processes', label: tr('panel.processes.button'), icon: <ListTree size={14} /> }
               ] as { id: CenterView; label: string; icon: React.ReactNode }[]
             ).map((v) => (
               <button
@@ -579,11 +576,6 @@ export function WorkspacePanel(): React.JSX.Element {
       {centerVisited.current.has('processes') && (
         <div className="workspace-alt" style={{ display: centerView === 'processes' ? 'flex' : 'none' }}>
           <ProcessPanel visible={centerView === 'processes'} />
-        </div>
-      )}
-      {centerVisited.current.has('docker') && (
-        <div className="workspace-alt" style={{ display: centerView === 'docker' ? 'flex' : 'none' }}>
-          <DockerPanel visible={centerView === 'docker'} />
         </div>
       )}
     </div>

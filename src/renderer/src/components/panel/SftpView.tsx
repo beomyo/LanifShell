@@ -10,6 +10,7 @@ import {
   Edit3,
   Trash2,
   Link2,
+  Ban,
   Loader2,
   TableProperties,
   HardDrive,
@@ -114,6 +115,28 @@ const NAME_FLOOR = 140
 /** Above this, opening the built-in editor asks first: the read loads the
  *  whole file into the window. */
 const OPEN_CONFIRM_BYTES = 1_000_000
+
+/**
+ * Directories the disk analysis skips.
+ *
+ * Absolute paths, not bare names: excluding "mnt" while looking at `/` must
+ * not also skip `/home/alice/mnt`. The list is a preference, so it lives in
+ * localStorage rather than in the connection or the vault.
+ */
+const EXCLUDED_KEY = 'lanifshell.disk.excluded'
+
+function loadExcluded(): Set<string> {
+  try {
+    const raw = localStorage.getItem(EXCLUDED_KEY)
+    if (!raw) return new Set()
+    const parsed: unknown = JSON.parse(raw)
+    return new Set(
+      Array.isArray(parsed) ? parsed.filter((p): p is string => typeof p === 'string') : []
+    )
+  } catch {
+    return new Set()
+  }
+}
 
 interface ColumnPrefs {
   order: ColumnId[]
@@ -451,6 +474,15 @@ function RealSftp({
    *  Off by default: analysing a directory walks the whole tree on the host,
    *  which nobody should pay for just by opening a folder. */
   const [analyzing, setAnalyzing] = useState(false)
+  /** Directories excluded from disk analysis, by absolute path. */
+  const [excluded, setExcluded] = useState<ReadonlySet<string>>(() => loadExcluded())
+  const [diskRowMenu, setDiskRowMenu] = useState<{
+    x: number
+    y: number
+    path: string
+    name: string
+    dir: boolean
+  } | null>(null)
   const [ctx, setCtx] = useState<{ x: number; y: number; entry: SftpEntry; names: string[] } | null>(null)
   // A right-click that did not land on a row: the empty part of the listing.
   const [blankCtx, setBlankCtx] = useState<{ x: number; y: number } | null>(null)
@@ -1611,6 +1643,20 @@ function RealSftp({
     setCtx({ x: ev.clientX, y: ev.clientY, entry, names })
   }
 
+  const toggleExcluded = (dirPath: string): void => {
+    setExcluded((prev) => {
+      const next = new Set(prev)
+      if (next.has(dirPath)) next.delete(dirPath)
+      else next.add(dirPath)
+      try {
+        localStorage.setItem(EXCLUDED_KEY, JSON.stringify([...next]))
+      } catch {
+        /* private mode or a full quota — the exclusion still applies now */
+      }
+      return next
+    })
+  }
+
   // One level of the tree. Only folders are cached (loadTree filters), so a
   // branch is always a list of directories.
   const renderBranch = (dir: string, depth: number): React.JSX.Element[] =>
@@ -1971,19 +2017,28 @@ function RealSftp({
           server={server}
           root={path}
           query={query}
+          excluded={excluded}
           onRowMenu={(entry, depth, ev) => {
-            if (depth > 0) {
-              // The row is not a child of the open directory, and every action
-              // in the folder menu is relative to that directory. Acting on the
-              // same-named entry one level up would be the wrong file; the
-              // background menu is the honest answer here.
-              ev.preventDefault()
-              ev.stopPropagation()
+            ev.preventDefault()
+            ev.stopPropagation()
+            if (depth === 0) {
+              const match = entries.find((x) => x.name === entry.name)
+              if (match) {
+                openContextMenu(match, ev)
+                return
+              }
+            }
+            if (!entry.dir) {
               setBlankCtx({ x: ev.clientX, y: ev.clientY })
               return
             }
-            const match = entries.find((x) => x.name === entry.name)
-            if (match) openContextMenu(match, ev)
+            setDiskRowMenu({
+              x: ev.clientX,
+              y: ev.clientY,
+              path: entry.path,
+              name: entry.name,
+              dir: entry.dir
+            })
           }}
         />
       ) : (
@@ -2175,7 +2230,57 @@ function RealSftp({
         </div>
       </div>
 
-      {ctx && <ContextMenu x={ctx.x} y={ctx.y} entries={menu(ctx.names)} onClose={() => setCtx(null)} />}
+      {ctx && (
+        <ContextMenu
+          x={ctx.x}
+          y={ctx.y}
+          entries={
+            analyzing && ctx.entry.dir && !ctx.entry.link
+              ? [
+                  ...menu(ctx.names),
+                  { separator: true, label: '' },
+                  excluded.has(join(path, ctx.entry.name))
+                    ? {
+                        label: t('panel.disk.include'),
+                        icon: <Ban size={14} />,
+                        onClick: () => toggleExcluded(join(path, ctx.entry.name))
+                      }
+                    : {
+                        label: t('panel.disk.exclude'),
+                        icon: <Ban size={14} />,
+                        onClick: () => toggleExcluded(join(path, ctx.entry.name))
+                      }
+                ]
+              : menu(ctx.names)
+          }
+          onClose={() => setCtx(null)}
+        />
+      )}
+
+      {diskRowMenu && (
+        <ContextMenu
+          x={diskRowMenu.x}
+          y={diskRowMenu.y}
+          onClose={() => setDiskRowMenu(null)}
+          entries={
+            diskRowMenu.dir
+              ? [
+                  excluded.has(diskRowMenu.path)
+                    ? {
+                        label: t('panel.disk.include'),
+                        icon: <Ban size={14} />,
+                        onClick: () => toggleExcluded(diskRowMenu.path)
+                      }
+                    : {
+                        label: t('panel.disk.exclude'),
+                        icon: <Ban size={14} />,
+                        onClick: () => toggleExcluded(diskRowMenu.path)
+                      }
+                ]
+              : []
+          }
+        />
+      )}
 
       {blankCtx && (
         <ContextMenu

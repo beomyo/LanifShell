@@ -14,7 +14,7 @@ import { sshTargetFor } from '../../lib/ssh'
 import { bytes, clsx } from '../../lib/format'
 import { useT } from '../../lib/i18n'
 import { LOCAL_TARGET } from '../../../../shared/execTarget'
-import type { DiskUsageEntry } from '../../../../shared/diskUsage'
+import type { DiskUsageEntry, DiskUsageMeasure } from '../../../../shared/diskUsage'
 import type { Server } from '../../types'
 
 /** Rows rendered per level; the rest is summarised. */
@@ -123,6 +123,7 @@ export function DiskUsageView({
   server,
   root,
   query = '',
+  excluded,
   onRowMenu
 }: {
   server?: Server
@@ -130,6 +131,9 @@ export function DiskUsageView({
   root: string
   /** The pane's own filter, applied to names at every level. */
   query?: string
+  /** Absolute paths the analysis skips. They stay listed, greyed out, so the
+   *  choice can be undone from the same row. */
+  excluded: ReadonlySet<string>
   /** Right-click a row. `depth` is 0 for the open directory's own children. */
   onRowMenu?: (entry: DiskUsageEntry, depth: number, ev: React.MouseEvent) => void
 }): React.JSX.Element {
@@ -144,15 +148,25 @@ export function DiskUsageView({
   // from the previous tree are dropped instead of painting into the new one.
   const generation = useRef(0)
   const inFlight = useRef<Set<string>>(new Set())
+  /** Every path already handed to the measurement queue, started or not. */
+  const scheduled = useRef<Set<string>>(new Set())
 
   const target = server ? sshTargetFor(server) : (LOCAL_TARGET as unknown as ReturnType<typeof sshTargetFor>)
 
   const measure = async (dir: string, entries: UiEntry[], gen: number): Promise<void> => {
+    for (const e of entries) scheduled.current.add(e.path)
     let next = 0
     const worker = async (): Promise<void> => {
       while (next < entries.length) {
         const entry = entries[next++]
-        const r = await window.lanifshell?.fleet?.diskMeasure?.(target, entry.path)
+        let r: DiskUsageMeasure | { error: string } | undefined
+        try {
+          r = await window.lanifshell?.fleet?.diskMeasure?.(target, entry.path)
+        } catch {
+          r = undefined
+        } finally {
+          scheduled.current.delete(entry.path)
+        }
         if (gen !== generation.current) return
         setDirs((prev) => {
           const state = prev[dir]
@@ -210,11 +224,17 @@ export function DiskUsageView({
           entries: r.entries,
           loading: false,
           error: null,
-          pending: r.entries.length,
+          // Excluded children are listed but never walked; that is the point
+          // of excluding a large mount.
+          pending: r.entries.filter((e) => !excluded.has(e.path)).length,
           truncated: r.truncated
         }
       }))
-      void measure(dir, r.entries, gen)
+      void measure(
+        dir,
+        r.entries.filter((e) => !excluded.has(e.path)),
+        gen
+      )
     } finally {
       inFlight.current.delete(dir)
     }
@@ -225,6 +245,7 @@ export function DiskUsageView({
   useEffect(() => {
     generation.current += 1
     inFlight.current = new Set()
+    scheduled.current = new Set()
     setDirs({})
     setExpanded(new Set())
     void loadDir(root)
@@ -234,6 +255,31 @@ export function DiskUsageView({
     // `loadDir` closes over the target, which `server` already covers.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [root, server?.id, nonce])
+
+  // A folder taken off the exclusion list still has no size: the queue skipped
+  // it while it was out. Read it now, without re-listing anything.
+  useEffect(() => {
+    const gen = generation.current
+    for (const [dir, state] of Object.entries(dirs)) {
+      const todo = state.entries.filter(
+        (e) =>
+          !excluded.has(e.path) &&
+          e.size === null &&
+          !e.measureError &&
+          !scheduled.current.has(e.path)
+      )
+      if (todo.length === 0) continue
+      setDirs((prev) => {
+        const s = prev[dir]
+        if (!s) return prev
+        return { ...prev, [dir]: { ...s, pending: s.pending + todo.length } }
+      })
+      void measure(dir, todo, gen)
+    }
+    // Only a change to the list can bring work back; `dirs` updates are the
+    // results of the work itself.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [excluded])
 
   const toggle = (entry: UiEntry): void => {
     if (!entry.dir) return
@@ -263,14 +309,19 @@ export function DiskUsageView({
   const match = (name: string): boolean =>
     query.trim() === '' || name.toLowerCase().includes(query.trim().toLowerCase())
 
+  const isSkipped = (e: DiskUsageEntry): boolean => e.dir && excluded.has(e.path)
   const rootState = dirs[root]
-  const rootTotal = (rootState?.entries ?? []).reduce((sum, e) => sum + (e.size ?? 0), 0)
-  const measured = (rootState?.entries ?? []).filter((e) => e.size !== null).length
-  const totalRows = rootState?.entries.length ?? 0
+  const rootTotal = (rootState?.entries ?? []).reduce(
+    (sum, e) => sum + (isSkipped(e) ? 0 : (e.size ?? 0)),
+    0
+  )
+  const measurable = (rootState?.entries ?? []).filter((e) => !isSkipped(e))
+  const measured = measurable.filter((e) => e.size !== null).length
+  const totalRows = measurable.length
 
   const segments = useMemo<Segment[]>(() => {
     const known = (rootState?.entries ?? []).filter(
-      (e): e is UiEntry & { size: number } => e.size !== null
+      (e): e is UiEntry & { size: number } => e.size !== null && !excluded.has(e.path)
     )
     const sorted = [...known].sort((a, b) => b.size - a.size)
     const top = sorted.slice(0, MAX_SEGMENTS)
@@ -294,7 +345,7 @@ export function DiskUsageView({
       })
     }
     return out
-  }, [rootState, rootTotal, t])
+  }, [rootState, rootTotal, t, excluded])
 
   const rows: React.ReactNode[] = []
   const walk = (dir: string, depth: number, inherited?: string): void => {
@@ -302,40 +353,57 @@ export function DiskUsageView({
     if (!state) return
     const ordered = sortEntries(state.entries.filter((e) => match(e.name)), sortKey, sortDesc)
     const shown = ordered.slice(0, MAX_ROWS)
-    const parentTotal = state.entries.reduce((sum, e) => sum + (e.size ?? 0), 0)
+    const parentTotal = state.entries.reduce(
+      (sum, e) => sum + (isSkipped(e) ? 0 : (e.size ?? 0)),
+      0
+    )
     for (const e of shown) {
-      const open = e.dir && expanded.has(e.path)
+      const skipped = isSkipped(e)
+      const open = e.dir && !skipped && expanded.has(e.path)
       const swatch = depth === 0 ? swatchFor(e.path) : inherited ?? swatchFor(e.path)
-      const pct = e.size !== null && parentTotal > 0 ? (e.size / parentTotal) * 100 : 0
+      const pct = e.size !== null && !skipped && parentTotal > 0 ? (e.size / parentTotal) * 100 : 0
       rows.push(
         <div
           key={e.path}
-          className={clsx('disk-row', e.dir && 'dir', open && 'open')}
+          className={clsx('disk-row', e.dir && 'dir', open && 'open', skipped && 'excluded')}
           style={{ paddingLeft: 6 + depth * 16 }}
-          onClick={() => toggle(e)}
+          onClick={() => {
+            if (!skipped) toggle(e)
+          }}
           onContextMenu={(ev) => onRowMenu?.(e, depth, ev)}
-          title={e.path}
+          title={skipped ? t('panel.disk.excludedHint') : e.path}
         >
           <span className="disk-chev">
-            {e.dir ? open ? <ChevronDown size={13} /> : <ChevronRight size={13} /> : null}
+            {e.dir && !skipped ? open ? <ChevronDown size={13} /> : <ChevronRight size={13} /> : null}
           </span>
-          <span className="disk-file-icon" style={e.dir ? { color: swatch } : undefined}>
+          <span
+            className="disk-file-icon"
+            style={e.dir && !skipped ? { color: swatch } : undefined}
+          >
             {e.dir ? <Folder size={14} /> : <FileIcon size={14} />}
           </span>
           <span className="disk-name">{e.name}</span>
           <span className="disk-bar">
-            {e.size !== null && (
+            {e.size !== null && !skipped && (
               <span style={{ width: `${Math.min(100, pct)}%`, background: swatch }} />
             )}
           </span>
           <span className="disk-size mono">
-            {e.size !== null ? bytes(e.size) : e.measureError ? '—' : <Loader2 size={11} className="spin" />}
+            {skipped ? (
+              t('panel.disk.excluded')
+            ) : e.size !== null ? (
+              bytes(e.size)
+            ) : e.measureError ? (
+              '—'
+            ) : (
+              <Loader2 size={11} className="spin" />
+            )}
           </span>
           <span className="disk-mtime mono">{shortTime(e.mtime)}</span>
-          <span className="disk-count mono">{e.files ?? '—'}</span>
-          <span className="disk-count mono">{e.folders ?? '—'}</span>
+          <span className="disk-count mono">{skipped ? '—' : (e.files ?? '—')}</span>
+          <span className="disk-count mono">{skipped ? '—' : (e.folders ?? '—')}</span>
           <span className={clsx('disk-pct mono', pct >= 10 ? '' : 'faint')}>
-            {e.size !== null ? `${pct.toFixed(1)}%` : '—'}
+            {skipped || e.size === null ? '—' : `${pct.toFixed(1)}%`}
           </span>
         </div>
       )

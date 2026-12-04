@@ -6408,20 +6408,35 @@ body:has(.palette-scrim) .toasts:not(.in-slot) {
   display: flex;
   flex: 0 1 190px;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   min-width: 120px;
-  padding: 0 6px;
-  border: 1px solid var(--border);
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid transparent;
   border-radius: var(--r-md);
+  background: var(--bg-input);
+  transition: border-color 0.12s, background 0.12s;
+}
+/* Quiet until touched: a filled pill reads as part of the toolbar, while a
+   permanent outline competed with the path bar beside it. Focus is what brings
+   the border back. */
+.sftp-filter:hover {
+  background: var(--bg-hover);
+}
+.sftp-filter:focus-within {
+  border-color: var(--accent-border);
   background: var(--bg-card);
 }
 .sftp-filter .input {
   flex: 1;
   min-width: 0;
-  height: 26px;
+  height: 24px;
   padding: 0;
   border: 0;
   background: transparent;
+}
+.sftp-filter .input:focus {
+  box-shadow: none;
 }
 /* The header stays put while the directory scrolls under it. */
 .sftp-list .sftp-table thead th {
@@ -7315,6 +7330,15 @@ body:has(.palette-scrim) .toasts:not(.in-slot) {
 }
 .disk-row:hover {
   background: var(--bg-hover);
+}
+.disk-row.excluded {
+  color: var(--text-faint);
+}
+.disk-row.excluded:hover {
+  background: transparent;
+}
+.disk-row.excluded .disk-name {
+  font-style: italic;
 }
 .disk-chev {
   display: grid;

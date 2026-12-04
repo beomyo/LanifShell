@@ -2,10 +2,8 @@ import { useState } from 'react'
 import { Activity, ChevronDown, ChevronUp, Cpu, HardDrive, MemoryStick, Wifi } from 'lucide-react'
 import { Sparkline } from '../common/Sparkline'
 import { useActiveHost } from './ActiveHostMetrics'
-import { useCapacityReport } from '../../hooks/useCapacityReport'
 import { bytes, clsx } from '../../lib/format'
 import { useT } from '../../lib/i18n'
-import { forecastShort, forecastSentence } from '../../lib/capacity'
 
 function rate(bytesPerSec: number): string {
   if (bytesPerSec >= 1048576) return `${(bytesPerSec / 1048576).toFixed(1)} MB/s`
@@ -36,16 +34,10 @@ export function SidebarMonitor(): React.JSX.Element | null {
   const t = useT()
   const { server, metrics } = useActiveHost()
   const [open, setOpen] = useState(true)
-  // The sidebar is visible for the whole session, so this is the one place a
-  // stored forecast is always on screen. One read per host, then the hook's
-  // own five-minute refresh.
-  const capacity = useCapacityReport(server?.id ?? null, 1, true)
   if (!server || !metrics) return null
 
   const m = metrics
   const host = m.host
-  const diskForecast =
-    capacity.report?.trends.find((tr) => tr.metric === 'diskPct')?.forecast ?? null
   const stats = [
     { key: 'cpu', label: t('panel.monitorStrip.cpu'), pct: m.cpu, history: m.cpuHistory, icon: <Cpu size={12} /> },
     { key: 'ram', label: t('panel.monitorStrip.memory'), pct: m.ram, history: m.ramHistory, icon: <MemoryStick size={12} /> },
@@ -87,10 +79,7 @@ export function SidebarMonitor(): React.JSX.Element | null {
       return [swap, available].filter(Boolean).join(' · ')
     }
     if (key === 'disk') {
-      const used = `${bytes(host.diskUsed)} / ${bytes(host.diskTotal)}`
-      return diskForecast
-        ? `${used} · ${forecastShort(t, 'diskPct', diskForecast)}`
-        : used
+      return `${bytes(host.diskUsed)} / ${bytes(host.diskTotal)}`
     }
     if (key === 'net') {
       const totals = `↓${bytes(host.netRx)} ↑${bytes(host.netTx)}`
@@ -125,9 +114,7 @@ export function SidebarMonitor(): React.JSX.Element | null {
                   ? `${bytes(host.memUsed)} / ${bytes(host.memTotal)}`
                   : s.key === 'cpu' && host
                     ? t('panel.monitor.coreCount', { count: host.cores })
-                    : s.key === 'disk' && diskForecast
-                      ? forecastSentence(t, 'diskPct', diskForecast)
-                      : undefined
+                    : undefined
               }
             >
               <div className="sm-head">

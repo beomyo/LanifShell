@@ -6658,7 +6658,6 @@ body:has(.palette-scrim) .toasts:not(.in-slot) {
   grid-template-areas:
     'overview'
     'info'
-    'capacity'
     'files'
     'services'
     'network'
@@ -6667,21 +6666,25 @@ body:has(.palette-scrim) .toasts:not(.in-slot) {
     'top'
     'docker';
   align-items: start;
-  gap: 10px;
+  gap: 12px;
   width: 100%;
   min-width: 0;
 }
 .mon-layout > .rp-card {
   min-width: 0;
 }
+/* A header rule gives each card a stable top edge, which is what makes a
+   dashboard of nine cards read as rows rather than as one continuous list. */
+.mon-layout > .rp-card > h4 {
+  margin-bottom: 9px;
+  padding-bottom: 7px;
+  border-bottom: 1px solid var(--border-subtle);
+}
 .mon-overview {
   grid-area: overview;
 }
 .mon-info {
   grid-area: info;
-}
-.mon-capacity {
-  grid-area: capacity;
 }
 .mon-hardware {
   grid-area: hardware;
@@ -6731,7 +6734,6 @@ body:has(.palette-scrim) .toasts:not(.in-slot) {
     grid-template-areas:
       'overview overview overview overview overview overview overview overview overview overview overview overview'
       'info info info info info info info info info info info info'
-      'capacity capacity capacity capacity capacity capacity capacity capacity capacity capacity capacity capacity'
       'files files files files files files network network network network network network'
       'services services services services services services services services services services services services'
       'ports ports ports ports ports ports ports ports ports ports ports ports'
@@ -6743,11 +6745,10 @@ body:has(.palette-scrim) .toasts:not(.in-slot) {
   .mon-layout {
     grid-template-areas:
       'overview overview overview overview overview overview overview overview overview overview overview overview'
-      'info info info info info info info info info info info info'
-      'capacity capacity capacity capacity capacity capacity capacity capacity capacity capacity capacity capacity'
-      'files files files files files files network network network network network network'
-      'services services services services services services ports ports ports ports ports ports'
-      'hardware hardware hardware hardware hardware hardware top top top top top top'
+      'info info info info info info files files files files files files'
+      'services services services services services services services ports ports ports ports ports'
+      'network network network network network hardware hardware hardware hardware hardware hardware hardware'
+      'top top top top top top top top top top top top'
       'docker docker docker docker docker docker docker docker docker docker docker docker';
   }
 }
@@ -6836,7 +6837,15 @@ body:has(.palette-scrim) .toasts:not(.in-slot) {
 }
 .rp-port {
   gap: 6px;
+  padding: 3px 5px;
   font-size: var(--fs-xs);
+  border-radius: 4px;
+}
+.rp-port:hover {
+  background: var(--bg-hover);
+}
+.rp-port.new-port:hover {
+  background: var(--warn-soft);
 }
 .rp-process-btn {
   white-space: nowrap;
@@ -6852,7 +6861,7 @@ body:has(.palette-scrim) .toasts:not(.in-slot) {
 }
 .mon-kpis {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
   gap: 8px;
 }
 .mon-kpi {
@@ -6860,10 +6869,17 @@ body:has(.palette-scrim) .toasts:not(.in-slot) {
   flex-direction: column;
   gap: 4px;
   min-width: 0;
-  padding: 8px 10px;
+  padding: 9px 11px;
   background: var(--bg-panel);
   border: 1px solid var(--border-subtle);
-  border-radius: 6px;
+  border-radius: 7px;
+  transition:
+    border-color 0.12s ease,
+    background 0.12s ease;
+}
+.mon-kpi:hover {
+  background: var(--bg-hover);
+  border-color: var(--border);
 }
 .mon-kpi-head {
   display: flex;
@@ -6925,8 +6941,9 @@ body:has(.palette-scrim) .toasts:not(.in-slot) {
 .mon-cores {
   display: flex;
   align-items: flex-end;
-  gap: 2px;
-  height: 34px;
+  gap: 3px;
+  height: 40px;
+  padding-bottom: 1px;
   overflow-x: auto;
 }
 .mon-core {
@@ -6957,7 +6974,14 @@ body:has(.palette-scrim) .toasts:not(.in-slot) {
 .mon-mount {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
+  padding: 6px 8px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+}
+.mon-mount:hover {
+  border-color: var(--border);
 }
 .mon-mount-head {
   display: flex;
@@ -7056,39 +7080,7 @@ body:has(.palette-scrim) .toasts:not(.in-slot) {
   font-size: var(--fs-xs);
 }
 
-/* ---- Monitor panel: capacity, hardware, process and detail additions ---- */
-.mon-trend {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  min-width: 0;
-}
-.mon-trend-head {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  min-width: 0;
-  font-size: var(--fs-xs);
-}
-.mon-trend-label {
-  color: var(--text-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.mon-trend-head b {
-  font-size: var(--fs-sm);
-  font-weight: 650;
-}
-.mon-trend .trend-chart {
-  width: 100%;
-}
-.trend-empty {
-  width: 100%;
-  border-radius: 3px;
-  background: var(--bg-hover);
-  opacity: 0.4;
-}
+/* ---- Monitor panel: hardware, process and detail additions ---- */
 .mon-capacity-note {
   display: block;
   margin-top: 8px;
@@ -7141,6 +7133,8 @@ button.mon-core.selected {
   border: 0;
   border-left: 2px solid transparent;
   cursor: pointer;
+  border-radius: 5px;
+  padding: 4px 6px;
 }
 .mon-svc.open {
   background: var(--bg-hover);
@@ -7185,11 +7179,14 @@ button.mon-core.selected {
 .mon-hw-values {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: 5px;
 }
 .mon-hw-values .chip {
   font-size: var(--fs-xs);
   max-width: 100%;
+  padding: 2px 7px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
 }
 .mon-top-grid {
   display: grid;
@@ -7207,7 +7204,9 @@ button.mon-core.selected {
   align-items: center;
   gap: 6px;
   min-width: 0;
+  padding: 3px 5px;
   font-size: var(--fs-xs);
+  border-radius: 4px;
 }
 .mon-top-value {
   flex: none;
@@ -7267,6 +7266,9 @@ button.mon-core.selected {
 }
 .info-fold > summary::-webkit-details-marker {
   display: none;
+}
+.info-fold > summary:hover {
+  color: var(--text);
 }
 .info-fold[open] > summary > svg {
   transform: rotate(90deg);

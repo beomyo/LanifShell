@@ -17,7 +17,6 @@ import {
   X
 } from 'lucide-react'
 import { Sparkline } from '../common/Sparkline'
-import { CapacityCard } from './CapacityCard'
 import { DockerPanel } from './DockerPanel'
 import { useActiveHost } from './ActiveHostMetrics'
 import { useCapacityReport } from '../../hooks/useCapacityReport'
@@ -132,9 +131,12 @@ interface AlertChip {
  *
  * It sits beside the shell for the whole session. The four headline gauges live
  * at the bottom of the left column; this panel is what explains them: the live
- * figures first, the forecast built from stored samples, then the host's
- * identity, filesystems, services, interfaces, listening sockets, hardware and
- * containers.
+ * figures first, then the host's identity, filesystems, services, interfaces,
+ * listening sockets, hardware and containers.
+ *
+ * The capacity forecast is not a card of its own. A date is a property of the
+ * disk it is about, so it sits on the disk KPI and on the root filesystem row,
+ * where a reader is already looking at the number it describes.
  *
  * Everything read on the two-second poll is already collected by the sampler;
  * everything slow is asked for once when the panel opens. The panel adds no
@@ -161,7 +163,6 @@ export function MonitorPanel({ visible = true }: { visible?: boolean }): React.J
   const [unitDetail, setUnitDetail] = useState<UnitDetail | { error: string } | null>(null)
   const [unitLoading, setUnitLoading] = useState(false)
   const [coreSel, setCoreSel] = useState<number | null>(null)
-  const [capacityDays, setCapacityDays] = useState(1)
 
   const refreshMs = useApp((s) => clampMonitorRefresh(s.settings.monitorRefreshMs))
   const refreshSeconds = refreshMs / 1000
@@ -176,7 +177,7 @@ export function MonitorPanel({ visible = true }: { visible?: boolean }): React.J
   // deploy, a port forward — or something nobody meant to start.
   const portBaseline = useRef<{ serverId: string; keys: Set<string> } | null>(null)
 
-  const capacity = useCapacityReport(server?.id ?? null, capacityDays, visible, nonce)
+  const capacity = useCapacityReport(server?.id ?? null, 1, visible, nonce)
 
   useEffect(() => {
     if (!server || !real || !visible) return
@@ -884,12 +885,6 @@ export function MonitorPanel({ visible = true }: { visible?: boolean }): React.J
           </div>
         </section>
 
-        <CapacityCard
-          state={capacity}
-          windowDays={capacityDays}
-          onWindowChange={setCapacityDays}
-        />
-
         {mounts.length > 0 && (
           <section className="rp-card mon-filesystems">
             <h4>
@@ -1412,20 +1407,33 @@ function TopList({
   rows: RemoteProcessesInfo['processes']
   metric: 'cpu' | 'mem'
 }): React.JSX.Element {
+  // Bars are relative to the leader in this list, not to 100%: the question is
+  // "who is spending it", and on a host where the answer is 4% every bar being
+  // a sliver would read as "nothing to see" rather than as a ranking.
+  const peak = Math.max(0.01, ...rows.map((p) => (metric === 'cpu' ? p.cpu : p.mem)))
   return (
     <div className="mon-top-list">
       <span className="mon-sub">{title}</span>
-      {rows.map((p) => (
-        <div className="mon-top-row mono" key={p.pid}>
-          <span className="faint" style={{ minWidth: 48 }}>{p.pid}</span>
-          <span className="ellipsis" style={{ flex: 1 }} title={p.command}>
-            {p.command}
-          </span>
-          <span className="mon-top-value">
-            {metric === 'cpu' ? `${p.cpu.toFixed(1)}%` : `${p.mem.toFixed(1)}%`}
-          </span>
-        </div>
-      ))}
+      {rows.map((p) => {
+        const value = metric === 'cpu' ? p.cpu : p.mem
+        return (
+          <div
+            className="mon-top-row mono"
+            key={p.pid}
+            style={{
+              background: `linear-gradient(to right, var(--accent-soft) ${Math.max(2, (value / peak) * 100).toFixed(1)}%, transparent ${Math.max(2, (value / peak) * 100).toFixed(1)}%)`
+            }}
+          >
+            <span className="faint" style={{ minWidth: 48 }}>{p.pid}</span>
+            <span className="ellipsis" style={{ flex: 1 }} title={p.command}>
+              {p.command}
+            </span>
+            <span className="mon-top-value">
+              {metric === 'cpu' ? `${p.cpu.toFixed(1)}%` : `${p.mem.toFixed(1)}%`}
+            </span>
+          </div>
+        )
+      })}
     </div>
   )
 }

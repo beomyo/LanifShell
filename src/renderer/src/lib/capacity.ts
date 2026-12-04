@@ -96,8 +96,3 @@ export function forecastShort(t: Translate, metric: CapacityMetric, f: Forecast)
   }
   return f.days < 1 ? t('monitor.capacity.fill.fullWithinDay') : t('monitor.capacity.fill.fullIn', { span })
 }
-
-/** Human window label, for the card's header. */
-export function windowLabel(t: Translate, days: number): string {
-  return days === 1 ? t('monitor.capacity.window.day') : t('monitor.capacity.window.days', { days })
-}

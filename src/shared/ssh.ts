@@ -382,6 +382,15 @@ export interface HostMetrics {
    */
   netErrs?: number | null
   netDrops?: number | null
+  /**
+   * Cumulative byte counters per interface, non-loopback.
+   *
+   * The aggregate above deliberately counts only physical interfaces, because
+   * summing a bridge and its members counts one packet several times. This is
+   * the unsummed view, so a card can show what each named interface is doing.
+   * The consumer derives rates from two samples.
+   */
+  ifaceStats?: { name: string; rxBytes: number; txBytes: number }[] | null
   /** Cumulative TCP segments sent and retransmitted, from /proc/net/snmp. */
   tcpOutSegs?: number | null
   tcpRetransSegs?: number | null

@@ -473,6 +473,30 @@ export function parseVmstat(lines: string[]): {
   }
 }
 
+/**
+ * Per-interface cumulative counters, loopback excluded.
+ *
+ * Every interface is kept here, including bridges and veths: this is the
+ * "what is this named interface doing" view, not the estate total, and the
+ * double-counting argument that governs `sumNetwork` does not apply to one row
+ * per interface. A card matches these by name against the interfaces it drew
+ * from `ip addr`, so an interface without an address is simply unused here.
+ */
+export function parseInterfaceCounters(
+  netLines: string[]
+): { name: string; rxBytes: number; txBytes: number }[] {
+  const out: { name: string; rxBytes: number; txBytes: number }[] = []
+  for (const l of netLines) {
+    const idx = l.indexOf(':')
+    if (idx === -1) continue
+    const name = l.slice(0, idx).trim()
+    if (!name || name === 'lo') continue
+    const cols = l.slice(idx + 1).trim().split(/\s+/).map(Number)
+    out.push({ name, rxBytes: cols[0] || 0, txBytes: cols[8] || 0 })
+  }
+  return out
+}
+
 /** Mount points the kernel currently has read-only, from /proc/mounts. */
 export function parseReadOnlyMounts(lines: string[]): Set<string> {
   const out = new Set<string>()
@@ -756,6 +780,7 @@ function parse(
     netTx,
     netErrs: section(text, 'NET').length === 0 ? null : netErrs,
     netDrops: section(text, 'NET').length === 0 ? null : netDrops,
+    ifaceStats: section(text, 'NET').length === 0 ? null : parseInterfaceCounters(section(text, 'NET')),
     // Absent section is "not measured"; a present section with zero is a real
     // zero, which is what a healthy disk and a host that has never swapped
     // both report.

@@ -161,6 +161,19 @@ export interface SshPromptRequest {
   instructions: string
   prompts: { prompt: string; echo: boolean }[]
 }
+
+/**
+ * A host-key question waiting on the window.
+ *
+ * Shaped rather than pre-worded: the renderer already owns the translations and
+ * the dialog styling, and a sentence composed in main would arrive in main's
+ * language inside a renderer that may have moved on. `id` is main's handle for
+ * the reply; the rest says which question to draw and with what.
+ */
+export interface HostKeyPromptRequest extends HostKeyQuestion {
+  /** Main's handle for the reply. Distinct from `id`, which names the host. */
+  promptId: string
+}
 import type { VaultEntry, VaultListResult, VaultResult, VaultStatus } from '../shared/vault'
 import type { KernelStatus } from '../shared/kernelStatus'
 import type { StorageLayout } from '../shared/storageLayout'
@@ -174,7 +187,7 @@ import type { UnitDetail } from '../shared/unitDetail'
 import type { RdpDesktopSize, RdpTicketResult } from '../shared/rdp'
 import type { TunnelConfig, TunnelResult, TunnelSshConfig, TunnelStatus } from '../shared/tunnel'
 import type { VaultIndexResult } from '../shared/vaultIndex'
-import type { KnownHost } from '../main/services/knownhosts'
+import type { HostKeyAnswer, HostKeyQuestion, KnownHost } from '../main/services/knownhosts'
 import type { SshConfigHost } from '../shared/sshconfig'
 import type {
   BackupDestination,
@@ -762,6 +775,14 @@ const api = {
       ipcRenderer.on('ssh:prompt', h)
       return () => ipcRenderer.removeListener('ssh:prompt', h)
     },
+    /** A host key waiting to be trusted, recognised or replaced. */
+    onHostKeyPrompt: (cb: (req: HostKeyPromptRequest) => void): (() => void) => {
+      const h = (_e: IpcRendererEvent, req: HostKeyPromptRequest): void => cb(req)
+      ipcRenderer.on('ssh:hostkey-prompt', h)
+      return () => ipcRenderer.removeListener('ssh:hostkey-prompt', h)
+    },
+    replyHostKey: (id: string, answer: HostKeyAnswer): void =>
+      ipcRenderer.send('ssh:hostkey-reply', id, answer),
     /** What credential a server has, with none of its value. For the
      *  failure card: the server's "all methods failed" reads the same whether
      *  a key was rejected or none was ever stored. */
@@ -777,6 +798,13 @@ const api = {
      *  next connect authenticates afresh and other panes on it survive. */
     poolEvict: (serverId: string): Promise<number> =>
       ipcRenderer.invoke('ssh:pool-evict', serverId),
+    /**
+     * Forget a server whose last tab was closed: its terminal sessions, the
+     * SFTP and metrics channels cached for it, and any pooled connection left
+     * with no other holder. Returns how many pooled connections were closed.
+     */
+    disconnectServer: (serverId: string): Promise<number> =>
+      ipcRenderer.invoke('ssh:disconnect-server', serverId),
     defaultKeys: (): Promise<
       { path: string; fileName: string; algorithm: string | null; encrypted: boolean }[]
     > => ipcRenderer.invoke('ssh:defaultKeys'),

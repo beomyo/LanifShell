@@ -10,6 +10,7 @@ import { AddServerModal } from './components/connections/AddServerModal'
 import { RouteEditor } from './components/connections/RouteEditor'
 import { SshConfigImport } from './components/connections/SshConfigImport'
 import { SshPrompt } from './components/connections/SshPrompt'
+import { HostKeyPrompt } from './components/connections/HostKeyPrompt'
 import { SettingsModal } from './components/layout/SettingsModal'
 import { VaultUnlockDialog } from './components/layout/VaultUnlockDialog'
 import { Toasts } from './components/common/Toasts'
@@ -84,6 +85,10 @@ export default function App(): React.JSX.Element {
 
       {/* Can appear during any connection attempt, including SFTP and metrics. */}
       <SshPrompt />
+
+      {/* The first connection to a host, and a key that changed under one.
+          Drawn here rather than as an OS message box so it belongs to the app. */}
+      <HostKeyPrompt />
 
       {/* A credential kept in the vault blocks whatever asked for it until it is
           opened. `withVaultUnlock` and UnlockVaultButton both wait on this. */}

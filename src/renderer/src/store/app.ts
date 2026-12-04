@@ -909,6 +909,73 @@ function dropTabs(s: TabSlice, doomed: Set<string>): TabSlice {
   return { tabs, activeTabId, tabSession, tabCwd, panes, closedTabs }
 }
 
+/**
+ * The servers a set of closing tabs is leaving behind.
+ *
+ * A server is retired only when the last tab pointing at it is in `doomed`.
+ * Tabs from every workspace live in one array, so this is deliberately global:
+ * closing the last terminal to a host in workspace B while workspace A is on
+ * screen is still the last terminal to that host.
+ */
+function retiredServers(s: Pick<AppState, 'tabs'>, doomed: Set<string>): Set<string> {
+  const leaving = new Set<string>()
+  for (const tab of s.tabs) {
+    if (!doomed.has(tab.id)) continue
+    if (tab.kind === 'ssh' || tab.kind === 'rdp') leaving.add(tab.serverId)
+  }
+  if (leaving.size === 0) return leaving
+  for (const tab of s.tabs) {
+    if (doomed.has(tab.id)) continue
+    if (tab.kind === 'ssh' || tab.kind === 'rdp') leaving.delete(tab.serverId)
+  }
+  return leaving
+}
+
+/**
+ * Tell main a server's last tab has gone, so its connection can go with it.
+ *
+ * Closing a tab tears down the terminal pane, and the pane releases its own
+ * channel — but the SFTP browser's channel, the metrics collector's and the
+ * pooled master underneath them outlive the pane on purpose. Main drops those
+ * caches and closes any pooled connection nothing else is riding; a tunnel, a
+ * folder share or a running transfer keeps it, and the fire-and-forget shape
+ * here means a failed teardown can never block closing a tab.
+ */
+function releaseRetiredServers(serverIds: Set<string>): void {
+  if (serverIds.size === 0 || typeof window === 'undefined') return
+  for (const id of serverIds) {
+    try {
+      void window.lanifshell?.ssh?.disconnectServer?.(id)?.catch(() => {})
+    } catch {
+      /* a bridge older than this build has nothing to release */
+    }
+  }
+}
+
+/**
+ * `dropTabs`, plus the live state that closing tabs means.
+ *
+ * Kept beside `dropTabs` rather than folded into it because that function is
+ * also the pure part: it answers which tab succeeds which, and is what the tab
+ * rules are tested through. The connection teardown and the status reset are
+ * side effects of a user closing tabs, not rules about tabs.
+ */
+function closeTabsWithConnections(s: AppState, doomed: Set<string>): Partial<AppState> {
+  const retired = retiredServers(s, doomed)
+  releaseRetiredServers(retired)
+  const patch = dropTabs(s, doomed)
+  if (retired.size === 0) return patch
+  return {
+    ...patch,
+    // The honest reading of a host this window no longer has a session to —
+    // the same one a fresh launch gives every server. Leaving it 'online' was
+    // why the sidebar kept a green dot after the last tab was closed.
+    servers: s.servers.map((sv) =>
+      retired.has(sv.id) ? { ...sv, status: 'idle' as const } : sv
+    )
+  }
+}
+
 // The pane every tab starts with: one, on the tab's own target.
 //
 // Minted here — inside the action that creates the tab — rather than
@@ -1649,7 +1716,7 @@ export const useApp = create<AppState>((set, get) => ({
     }))
   },
 
-  closeTab: (id) => set((s) => dropTabs(s, new Set([id]))),
+  closeTab: (id) => set((s) => closeTabsWithConnections(s, new Set([id]))),
 
   // The bulk closes only ever touch the workspace the tab belongs to — tabs in
   // other workspaces are not on screen and their sessions must survive.
@@ -1658,15 +1725,23 @@ export const useApp = create<AppState>((set, get) => ({
       const src = s.tabs.find((t) => t.id === id)
       if (!src) return {}
       const doomed = s.tabs.filter((t) => t.workspaceId === src.workspaceId && t.id !== id)
-      return { ...dropTabs(s, new Set(doomed.map((t) => t.id))), activeTabId: id }
+      return {
+        ...closeTabsWithConnections(s, new Set(doomed.map((t) => t.id))),
+        activeTabId: id
+      }
     }),
 
-  closeTabsToLeft: (id) => set((s) => dropTabs(s, sideTabs(s.tabs, id, 'left'))),
-  closeTabsToRight: (id) => set((s) => dropTabs(s, sideTabs(s.tabs, id, 'right'))),
+  closeTabsToLeft: (id) =>
+    set((s) => closeTabsWithConnections(s, sideTabs(s.tabs, id, 'left'))),
+  closeTabsToRight: (id) =>
+    set((s) => closeTabsWithConnections(s, sideTabs(s.tabs, id, 'right'))),
 
   closeAllTabs: () =>
     set((s) =>
-      dropTabs(s, new Set(s.tabs.filter((t) => t.workspaceId === s.activeWorkspaceId).map((t) => t.id)))
+      closeTabsWithConnections(
+        s,
+        new Set(s.tabs.filter((t) => t.workspaceId === s.activeWorkspaceId).map((t) => t.id))
+      )
     ),
 
   setActiveTab: (id) => set((s) => ({ activeTabId: id, tabs: activatedTabs(s.tabs, id) })),

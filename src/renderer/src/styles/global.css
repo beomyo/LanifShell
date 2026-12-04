@@ -2731,6 +2731,15 @@ body:has(.palette-scrim) .toasts:not(.in-slot) {
   font-family: var(--font-mono);
   font-size: max(var(--fs-identifier), 1em);
 }
+/* The shared one-line truncation. Every list row that puts a name beside a
+   value relies on it; without it a long mount path or unit name wraps into a
+   second line and pushes the value out of its column. */
+.ellipsis {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .selectable {
   user-select: text;
 }
@@ -6658,13 +6667,12 @@ body:has(.palette-scrim) .toasts:not(.in-slot) {
   grid-template-areas:
     'overview'
     'info'
+    'docker'
     'files'
     'services'
     'network'
     'ports'
-    'hardware'
-    'top'
-    'docker';
+    'processes';
   align-items: start;
   gap: 12px;
   width: 100%;
@@ -6672,10 +6680,24 @@ body:has(.palette-scrim) .toasts:not(.in-slot) {
 }
 .mon-layout > .rp-card {
   min-width: 0;
+  /* One height for every card. A card whose content does not fit scrolls;
+     a card with room to spare is the exception rather than the rule. */
+  display: flex;
+  flex-direction: column;
+  height: var(--mon-card-h, 320px);
+  overflow: hidden;
+}
+.mon-card-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding-right: 2px;
 }
 /* A header rule gives each card a stable top edge, which is what makes a
-   dashboard of nine cards read as rows rather than as one continuous list. */
+   dashboard of cards read as rows rather than as one continuous list. */
 .mon-layout > .rp-card > h4 {
+  flex: none;
   margin-bottom: 9px;
   padding-bottom: 7px;
   border-bottom: 1px solid var(--border-subtle);
@@ -6686,23 +6708,63 @@ body:has(.palette-scrim) .toasts:not(.in-slot) {
 .mon-info {
   grid-area: info;
 }
-.mon-hardware {
-  grid-area: hardware;
+.mon-processes {
+  grid-area: processes;
 }
-.mon-top {
-  grid-area: top;
+/* The table is the point of this card, and it is the one card the request
+   asked to be visibly taller than the rest. The direct-child selector is what
+   outranks `.mon-layout > .rp-card`'s fixed height. */
+.mon-layout > .mon-processes {
+  height: calc(var(--mon-card-h, 320px) + 120px);
+}
+/* The overview is the one card that is not a fixed size: its content is four
+   compact figures, and stretching either the card or the charts to fill a
+   320px row is what made it look empty and ugly. It takes the height it needs
+   and the next row starts immediately. */
+.mon-layout > .mon-overview {
+  height: auto;
 }
 /* The identity card carries more fields than any other, so it gets a denser
    grid than the shared default: at half a dashboard width this is three or
    four columns instead of two, which is what keeps it from towering over the
    card beside it. */
 .mon-info .info-grid {
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-  gap: 2px 18px;
+  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+  gap: 1px 14px;
 }
 .mon-info .info-item {
-  padding: 5px 0;
+  padding: 2px 0;
 }
+/* System information as one label/value table, with no group headings. Rows
+   are dense; the card scrolls if a host has more facts than its half of the
+   row can show. */
+.mon-info-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-xs);
+}
+.mon-info-table th {
+  width: 1%;
+  padding: 3px 12px 3px 0;
+  color: var(--text-muted);
+  font-weight: 500;
+  text-align: left;
+  white-space: nowrap;
+  vertical-align: top;
+}
+.mon-info-table td {
+  padding: 3px 0;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.mon-info-table tbody tr + tr td,
+.mon-info-table tbody tr + tr th {
+  border-top: 1px solid var(--border-subtle);
+}
+/* The filesystem card shares its row with Services, so it takes the same fixed
+   height. It used to size to its content, which left a short host's card ending
+   well above the card beside it and the row reading as two ragged columns. A
+   host with more partitions than fit scrolls inside the same card. */
 .mon-filesystems {
   grid-area: files;
 }
@@ -6733,67 +6795,35 @@ body:has(.palette-scrim) .toasts:not(.in-slot) {
     grid-template-columns: repeat(12, minmax(0, 1fr));
     grid-template-areas:
       'overview overview overview overview overview overview overview overview overview overview overview overview'
-      'info info info info info info info info info info info info'
-      'files files files files files files network network network network network network'
-      'services services services services services services services services services services services services'
-      'ports ports ports ports ports ports ports ports ports ports ports ports'
-      'hardware hardware hardware hardware hardware hardware top top top top top top'
-      'docker docker docker docker docker docker docker docker docker docker docker docker';
+      'info info info info info info docker docker docker docker docker docker'
+      'files files files files files files services services services services services services'
+      'processes processes processes processes processes processes processes processes processes processes processes processes'
+      'network network network network network network ports ports ports ports ports ports';
   }
 }
 @container monitor (min-width: 1180px) {
   .mon-layout {
     grid-template-areas:
       'overview overview overview overview overview overview overview overview overview overview overview overview'
-      'info info info info info info files files files files files files'
-      'services services services services services services services ports ports ports ports ports'
-      'network network network network network hardware hardware hardware hardware hardware hardware hardware'
-      'top top top top top top top top top top top top'
-      'docker docker docker docker docker docker docker docker docker docker docker docker';
+      'info info info info info info docker docker docker docker docker docker'
+      'files files files files files files services services services services services services'
+      'processes processes processes processes processes processes processes processes processes processes processes processes'
+      'network network network network network network ports ports ports ports ports ports';
   }
 }
 /* A card's own list scrolls, so a host with forty mounts or three hundred
    sockets does not turn the dashboard into one long page with the filters
    somewhere above it. */
 .mon-scroll {
-  max-height: 300px;
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
   overflow-y: auto;
 }
-.mon-filesystems .mon-scroll {
-  max-height: 260px;
-}
-.mon-svc-list.mon-scroll {
-  max-height: 300px;
-}
+.mon-filesystems .mon-scroll,
+.mon-svc-list.mon-scroll,
 .mon-ports .mon-scroll {
-  max-height: 360px;
-}
-/* Shown only when something is wrong. Neutral chrome, with the chips carrying
-   the severity, so a single warning does not paint the whole strip red. */
-.mon-alerts {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 8px;
-  background: var(--bg-panel);
-  border: 1px solid var(--border-subtle);
-  border-left: 3px solid var(--warn);
-  border-radius: 6px;
-}
-.mon-alerts-title {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  margin-right: 2px;
-  color: var(--text-muted);
-  font-size: var(--fs-xs);
-  font-weight: 650;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
-.mon-alerts-title svg {
-  color: var(--warn);
+  max-height: none;
 }
 .rp-empty {
   display: flex;
@@ -6869,9 +6899,15 @@ body:has(.palette-scrim) .toasts:not(.in-slot) {
   flex-direction: column;
   gap: 4px;
   min-width: 0;
+  /* One definite height for the row, sized to the tallest ordinary card. The
+     disk list then flexes into the leftover instead of the card's content
+     ending at ~70% and leaving a band of empty card underneath. */
+  height: 112px;
+  overflow: hidden;
   padding: 9px 11px;
   background: var(--bg-panel);
   border: 1px solid var(--border-subtle);
+  border-top: 2px solid var(--border-subtle);
   border-radius: 7px;
   transition:
     border-color 0.12s ease,
@@ -6880,6 +6916,17 @@ body:has(.palette-scrim) .toasts:not(.in-slot) {
 .mon-kpi:hover {
   background: var(--bg-hover);
   border-color: var(--border);
+}
+/* Everything except the partition list keeps its natural height; the list is
+   the only child allowed to shrink, so a long filesystem list never squeezes
+   the label or the percentage text above it. */
+.mon-kpi > .mon-kpi-head,
+.mon-kpi > .mon-bar,
+.mon-kpi > .mon-kpi-detail,
+.mon-kpi > .spark,
+.mon-kpi > .mon-kpi-extra,
+.mon-kpi > .mon-kpi-cores {
+  flex: none;
 }
 .mon-kpi-head {
   display: flex;
@@ -6892,6 +6939,18 @@ body:has(.palette-scrim) .toasts:not(.in-slot) {
 }
 .mon-kpi-head > span {
   overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* The detail belongs on the title line: "CPU 8 cores" then the figure, rather
+   than a separate row of small text underneath. */
+.mon-kpi-head-detail {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-faint);
+  font-size: var(--fs-xs);
+  font-weight: 400;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -6928,45 +6987,98 @@ body:has(.palette-scrim) .toasts:not(.in-slot) {
   gap: 14px;
   font-size: var(--fs-sm);
 }
-.mon-cores-wrap {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin-top: 8px;
-}
 .mon-sub {
   color: var(--text-faint);
   font-size: var(--fs-xs);
 }
-.mon-cores {
-  display: flex;
+/* Per-core usage, inside the CPU KPI card. */
+.mon-kpi-cores {  display: flex;
   align-items: flex-end;
-  gap: 3px;
-  height: 40px;
-  padding-bottom: 1px;
-  overflow-x: auto;
+  gap: 2px;
+  height: 20px;
+  margin-top: 1px;
+  overflow: hidden;
 }
-.mon-core {
+.mon-kpi-core {
   display: flex;
   flex: 1;
   align-items: flex-end;
-  min-width: 3px;
+  min-width: 2px;
   height: 100%;
   overflow: hidden;
   background: var(--bg-hover);
-  border-radius: 2px;
+  border-radius: 1px;
 }
-.mon-core > span {
+.mon-kpi-core > span {
   display: block;
   width: 100%;
-  border-radius: 2px;
+  border-radius: 1px;
   transition: height 0.3s ease;
+}
+/* Disk partitions inside the disk KPI: one progress per filesystem, with a
+   scroll when a host has more than the card has room for. */
+.mon-kpi-mounts {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 5px;
+  min-height: 0;
+  margin-top: 2px;
+  padding-top: 4px;
+  padding-right: 2px;
+  overflow-y: auto;
+  scrollbar-width: none;
+  border-top: 1px solid var(--border-subtle);
+}
+.mon-kpi-mounts::-webkit-scrollbar {
+  display: none;
+}
+.mon-kpi-mount {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.mon-kpi-mount-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  font-size: var(--fs-xs);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+.mon-kpi-mount-head > .mono:first-child {
+  flex: 1;
+  min-width: 0;
+}
+.mon-kpi-mount-head > .mono:last-child {
+  flex: none;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+.mon-bar-sm {
+  height: 4px;
+}
+.mon-kpi-extra {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1px 10px;
+  color: var(--text-faint);
+  font-size: var(--fs-xs);
 }
 .mon-chips {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
   margin-top: 8px;
+}
+/* The row is always rendered, so its position is stable; its height follows the
+   chips it actually has. Reserving a second row here left an empty band under
+   hosts whose readings fit on one line, which is the common case. */
+.mon-overview .mon-chips {
+  align-content: flex-start;
 }
 .mon-chips .chip {
   font-size: var(--fs-xs);
@@ -7099,30 +7211,23 @@ body:has(.palette-scrim) .toasts:not(.in-slot) {
   gap: 10px;
   font-size: var(--fs-xs);
 }
-/* Core bars are buttons now: the click selects one core and shows its history
-   under the row. Reset the UA button chrome rather than inheriting it. */
-button.mon-core {
-  padding: 0;
-  background: var(--bg-hover);
-  border: 0;
-  border-radius: 2px;
-  cursor: pointer;
-}
-button.mon-core:hover {
-  background: var(--bg-active);
-}
-button.mon-core.selected {
-  outline: 1px solid var(--accent);
-  outline-offset: 1px;
-}
-.mon-core-detail {
+.mon-iface {
   display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.mon-core-detail .spark {
-  flex: 1;
+  flex-direction: column;
+  gap: 1px;
   min-width: 0;
+}
+.mon-iface-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+.mon-iface-rate {
+  flex: none;
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
 }
 .mon-svc {
   width: 100%;
@@ -7167,78 +7272,9 @@ button.mon-core.selected {
   background: var(--bg-panel);
   border-radius: 4px;
 }
-.mon-hw {
-  min-width: 0;
-}
-.mon-hw-row {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  min-width: 0;
-}
-.mon-hw-values {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-}
-.mon-hw-values .chip {
-  font-size: var(--fs-xs);
-  max-width: 100%;
-  padding: 2px 7px;
-  background: var(--bg-panel);
-  border: 1px solid var(--border-subtle);
-}
-.mon-top-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 10px;
-}
-.mon-top-list {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-.mon-top-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  padding: 3px 5px;
-  font-size: var(--fs-xs);
-  border-radius: 4px;
-}
-.mon-top-value {
-  flex: none;
-  color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
-}
 .new-port {
   background: var(--warn-soft);
   border-radius: 3px;
-}
-.chip-with-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-}
-.chip-action {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 15px;
-  height: 15px;
-  padding: 0;
-  color: inherit;
-  background: none;
-  border: 0;
-  border-radius: 3px;
-  opacity: 0.65;
-  cursor: pointer;
-}
-.chip-action:hover {
-  background: var(--bg-active);
-  opacity: 1;
 }
 .warn-text {
   color: var(--warn);
@@ -7246,37 +7282,61 @@ button.mon-core.selected {
 .info-sections {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  margin-top: 8px;
-  padding-top: 6px;
+  gap: 0;
+  margin-top: 4px;
+  padding-top: 4px;
   border-top: 1px solid var(--border-subtle);
 }
-.info-fold > summary {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  padding: 3px 0;
+/* The groups are always open. Each one gets a small heading rather than a
+   disclosure triangle: "show me the memory fields" was a click that bought
+   nothing on a card that already has its own scrollbar. */
+.info-group {
+  margin-top: 3px;
+}
+.info-group-title {
+  display: block;
+  margin: 2px 0 0;
   color: var(--text-muted);
   font-size: var(--fs-xs);
-  font-weight: 600;
+  font-weight: 650;
+  letter-spacing: 0.04em;
   text-transform: uppercase;
-  letter-spacing: 0.03em;
-  cursor: pointer;
-  list-style: none;
 }
-.info-fold > summary::-webkit-details-marker {
-  display: none;
+/* Memory card: the summary the process table's default RSS sort is about,
+   above the table itself. */
+.mon-mem-summary {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-bottom: 7px;
 }
-.info-fold > summary:hover {
-  color: var(--text);
+.mon-mem-summary .mon-chips {
+  margin-top: 0;
 }
-.info-fold[open] > summary > svg {
-  transform: rotate(90deg);
+.mon-process-table {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
 }
-.info-fold > summary > svg {
-  transition: transform 0.12s ease;
+.process-panel.embedded {
+  width: 100%;
+  height: 100%;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
 }
-
+.process-panel.embedded .process-toolbar {
+  flex-wrap: wrap;
+  row-gap: 5px;
+  padding: 0 0 6px;
+}
+.mon-docker .mon-docker-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
+}
 /* ===================== Sidebar host summary ===================== */
 .sidebar-monitor {
   flex: none;
@@ -7298,6 +7358,25 @@ button.mon-core.selected {
   border: none;
   cursor: pointer;
   text-align: left;
+}
+/* The drag strip above the summary. Six pixels of hit area with a two-pixel
+   grip drawn in the middle, so it reads as a handle without taking a row. */
+.sm-resize {
+  height: 6px;
+  cursor: ns-resize;
+  touch-action: none;
+}
+.sm-resize::after {
+  display: block;
+  width: 30px;
+  height: 2px;
+  margin: 2px auto 0;
+  content: '';
+  background: var(--border);
+  border-radius: 1px;
+}
+.sm-resize:hover::after {
+  background: var(--accent);
 }
 .sm-toggle:hover {
   color: var(--text);
@@ -7327,6 +7406,8 @@ button.mon-core.selected {
   padding: 0 8px 8px;
 }
 .sm-card {
+  display: flex;
+  flex-direction: column;
   min-width: 0;
   overflow: hidden;
   padding: 5px 6px;
@@ -7371,6 +7452,60 @@ button.mon-core.selected {
   font-size: var(--fs-xs);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* Partitions inside the sidebar's disk card. A host with ten filesystems
+   would otherwise push the network card off the bottom of the summary. */
+.sm-mounts {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 110px;
+  min-height: 0;
+  margin-top: 4px;
+  padding-top: 4px;
+  overflow-y: auto;
+  scrollbar-width: none;
+  border-top: 1px solid var(--border-subtle);
+}
+.sm-mounts::-webkit-scrollbar {
+  display: none;
+}
+.sm-mount {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.sm-mount-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  font-size: var(--fs-xs);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+.sm-mount-head > .mono:first-child {
+  flex: 1;
+  min-width: 0;
+}
+.sm-mount-head > .mono:last-child {
+  flex: none;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+.sm-mount-bar {
+  height: 4px;
+  overflow: hidden;
+  background: var(--bg-hover);
+  border-radius: 2px;
+}
+.sm-mount-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  transition: width 0.3s ease;
 }
 
 /* ===================== Docker rows ===================== */
@@ -7440,6 +7575,13 @@ button.mon-core.selected {
   border: none;
   border-radius: 0;
   box-shadow: none;
+}
+/* Embedded in the monitor, the table fills the card's fixed height. The
+   selector outranks `.center-panel.process-panel` above, whose `height: auto`
+   is right for the full-width view and wrong for a card. */
+.mon-process-table .center-panel.process-panel {
+  width: 100%;
+  height: 100%;
 }
 
 /* Cards inside a scrollable monitor body must keep their own height rather

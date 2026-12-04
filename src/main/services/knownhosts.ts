@@ -1,6 +1,4 @@
-import { app, clipboard } from 'electron'
-import { askInWindow } from './promptWindow'
-import { mt } from './locale'
+import { app } from 'electron'
 import { join } from 'node:path'
 import { existsSync, readFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
@@ -21,6 +19,70 @@ export interface KnownHost {
 }
 
 type HostMap = Record<string, KnownHost>
+
+/**
+ * Which question the window should draw.
+ *
+ * `revoked` and the four trust-on-first-use variants need one explanation each;
+ * `changed` is the only one that can be answered two ways — keep refusing, or
+ * replace what this device trusted. The distinction lives here rather than in a
+ * pre-composed sentence because the renderer owns the wording and the styling.
+ */
+export type HostKeyPromptKind =
+  | 'unknown'
+  | 'recognised'
+  | 'otherKey'
+  | 'shared'
+  | 'changed'
+  | 'revoked'
+
+export interface HostKeyQuestion {
+  kind: HostKeyPromptKind
+  id: string
+  fingerprint: string
+  /** The fingerprint this device already trusts. Only for `changed`. */
+  trusted?: string
+  /** The name OpenSSH records the host under. Only for `recognised`. */
+  resolvedHost?: string
+  /** False for a background caller, which is never offered Replace. */
+  person: boolean
+}
+
+/**
+ * The window's answer.
+ *
+ * `null` means there was no window to ask in, which is a refusal for the same
+ * reason Cancel is but is reported differently to the waiting connection —
+ * "nobody could be asked" is not "somebody said no".
+ */
+export type HostKeyAnswer = 'trust' | 'replace' | 'cancel' | null
+
+export type HostKeyPrompter = (q: HostKeyQuestion) => Promise<HostKeyAnswer>
+
+let hostKeyPrompter: HostKeyPrompter | null = null
+
+/**
+ * Installed by main, which owns the window and the reply channel.
+ *
+ * A dialog drawn by the renderer rather than an OS message box: the native
+ * prompt ignored the app's theme entirely, which on a dark UI meant a white
+ * system sheet for the one question a first connection always asks. Without a
+ * prompter — a headless test, a process with no window yet — every question is
+ * refused, exactly as it was when `askInWindow` found no window.
+ */
+export function setHostKeyPrompter(p: HostKeyPrompter): void {
+  hostKeyPrompter = p
+}
+
+async function ask(q: HostKeyQuestion): Promise<HostKeyAnswer> {
+  if (!hostKeyPrompter) return null
+  try {
+    return await hostKeyPrompter(q)
+  } catch {
+    // A renderer that went away mid-question refused it.
+    return 'cancel'
+  }
+}
 
 function read(): HostMap {
   try {
@@ -73,7 +135,7 @@ export function askedWithoutWindow(verdict: Promise<boolean>): boolean {
 // SFTP and a terminal can all connect at once on first use.
 const pending = new Map<string, Promise<boolean>>()
 
-export function verifyHostKey(
+export async function verifyHostKey(
   host: string,
   port: number,
   key: Buffer,
@@ -141,15 +203,11 @@ export function verifyHostKey(
   const openssh = lookupInKnownHosts(readOpenSshKnownHosts(), host, port, fingerprint, fp)
 
   if (openssh.revoked) {
-    return askInWindow({
-        type: 'error',
-        title: mt('main.hostKey.revokedTitle'),
-        message: mt('main.hostKey.revokedMessage', { id }),
-        detail: mt('main.hostKey.revokedDetail', { fp }),
-        buttons: [mt('common.ok')],
-        defaultId: 0
-      })
-      .then(() => false)
+    // Nothing to decide: this is an explanation, and the only way out is to fix
+    // ~/.ssh/known_hosts. Still asked so the user learns why, and still a
+    // refusal whatever they press.
+    await ask({ kind: 'revoked', id, fingerprint: fp, person: true })
+    return false
   }
 
   const recognised = openssh.trusted
@@ -157,34 +215,35 @@ export function verifyHostKey(
   // devices. Said, because it is true and worth knowing; never trusted on its
   // own, because a device on the account is exactly who could have written it.
   const shared = known?.fingerprint === fp
-  const prompt: Promise<boolean> = askInWindow({
-      type: recognised ? 'question' : 'warning',
-      title: recognised ? mt('main.hostKey.confirmTitle') : mt('main.hostKey.unknownTitle'),
-      message: recognised ? mt('main.hostKey.recognisedMessage', { id }) : mt('main.hostKey.unknownMessage', { id }),
-      detail: recognised
-        ? mt('main.hostKey.recognisedDetail', { fp, host: canonicalHostname(host, port) })
-        : openssh.knownUnderAnotherKey
-          ? mt('main.hostKey.otherKeyDetail', { fp })
-          : shared
-            ? mt('main.hostKey.sharedDetail', { fp })
-            : mt('main.hostKey.unknownDetail', { fp }),
-      buttons: [mt('main.hostKey.trustAndConnect'), mt('common.cancel')],
-      // Pre-selecting Trust is only defensible when we have independent
-      // evidence for this exact key; anything else keeps Cancel as the default.
-      defaultId: recognised ? 0 : 1,
-      cancelId: 1
+  const kind: HostKeyPromptKind = recognised
+    ? 'recognised'
+    : openssh.knownUnderAnotherKey
+      ? 'otherKey'
+      : shared
+        ? 'shared'
+        : 'unknown'
+  // The promise records itself in a holder rather than being named in its own
+  // initializer: the refusal branch below has to add THIS promise to
+  // `noWindow`, and the holder is set by the time the awaited ask returns.
+  const self: { promise?: Promise<boolean> } = {}
+  const prompt = (async () => {
+    const answer = await ask({
+      kind,
+      id,
+      fingerprint: fp,
+      resolvedHost: recognised ? canonicalHostname(host, port) : undefined,
+      person: true
     })
-    .then((r) => {
-      // No window to ask in is a refusal, as Cancel is: see askInWindow.
-      if (!r) noWindow.add(prompt)
-      if (r?.response !== 0) return false
-      const current = read()
-      current[id] = { id, fingerprint: fp, addedAt: new Date().toISOString() }
-      write(current)
-      clearHostKeyMark(id)
-      return true
-    })
-    .finally(() => pending.delete(id))
+    // No window to ask in is a refusal, as Cancel is: see HostKeyAnswer.
+    if (answer === null && self.promise) noWindow.add(self.promise)
+    if (answer !== 'trust') return false
+    const current = read()
+    current[id] = { id, fingerprint: fp, addedAt: new Date().toISOString() }
+    write(current)
+    clearHostKeyMark(id)
+    return true
+  })().finally(() => pending.delete(id))
+  self.promise = prompt
 
   pending.set(id, prompt)
   return prompt
@@ -194,18 +253,19 @@ export function verifyHostKey(
  * A key that differs from the one this device trusted: a rebuilt server, or an
  * interception. Never decided silently — but never a dead end either.
  *
- * The old dialog refused and pointed at a settings page, which left a person
- * who had just reinstalled a server hunting for the one control that fixes it.
- * Now, when a person is connecting, it offers that control here: replace the
+ * When a person is connecting, the dialog offers the repair here: replace the
  * trusted key, behind a second question that says plainly what the first one
- * risks, with Cancel the default on both. Copy puts both fingerprints on the
- * clipboard, to compare against the server's console.
+ * risks, with Cancel the default on both. The confirmation is drawn by the
+ * renderer beside the first; this side only accepts a `replace` that comes back
+ * from that flow. Copy puts both fingerprints on the clipboard, to compare
+ * against the server's console.
  *
  * A BACKGROUND CALLER GETS NO REPLACE BUTTON. A sampler raising "trust this new
  * key?" at a moment nobody chose is the dialog the first-sighting branch above
  * refuses to show, and for the same reason: it teaches the click that lets an
  * interception through. It says what to do instead — open the server — and
- * that connection asks with the button.
+ * that connection asks with the button. `person` carries that distinction, and
+ * the renderer hides Replace when it is false.
  *
  * One dialog per host at a time, joined by every connection that hits it: a
  * terminal, SFTP and the sampler meeting the same rebuilt server stacked three
@@ -215,50 +275,18 @@ function changedKey(id: string, expected: string, fp: string, person: boolean): 
   const key = `changed:${id}`
   const inFlight = pending.get(key)
   if (inFlight) return inFlight
-  const compare = mt('main.hostKey.compare', {
-    expected,
-    fp,
-    command: 'ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub'
-  })
-  const copy = (): void => clipboard.writeText(`${id}\ntrusted: ${expected}\npresented: ${fp}\n`)
-  const ask = async (): Promise<boolean> => {
-    for (;;) {
-      const r = await askInWindow({
-        type: 'error',
-        title: mt('main.hostKey.changedTitle'),
-        message: mt('main.hostKey.changedMessage', { id }),
-        detail: person
-          ? mt('main.hostKey.changedDetailPerson', { compare })
-          : mt('main.hostKey.changedDetailBackground', { compare }),
-        buttons: person
-          ? [mt('common.cancel'), mt('main.hostKey.copyFingerprints'), mt('main.hostKey.replaceTrustedKey')]
-          : [mt('common.ok'), mt('main.hostKey.copyFingerprints')],
-        defaultId: 0,
-        cancelId: 0
-      })
-      if (r?.response === 1) {
-        copy()
-        continue
-      }
-      if (!person || r?.response !== 2) return false
-      const sure = await askInWindow({
-        type: 'warning',
-        title: mt('main.hostKey.replaceTitle'),
-        message: mt('main.hostKey.replaceMessage', { id }),
-        detail: mt('main.hostKey.replaceDetail', { fp }),
-        buttons: [mt('common.cancel'), mt('main.hostKey.replaceAndConnect')],
-        defaultId: 0,
-        cancelId: 0
-      })
-      if (sure?.response !== 1) return false
-      const current = read()
-      current[id] = { id, fingerprint: fp, addedAt: new Date().toISOString() }
-      write(current)
-      clearHostKeyMark(id)
-      return true
-    }
-  }
-  const p = ask().finally(() => pending.delete(key))
-  pending.set(key, p)
-  return p
+  const self: { promise?: Promise<boolean> } = {}
+  const prompt = (async () => {
+    const answer = await ask({ kind: 'changed', id, fingerprint: fp, trusted: expected, person })
+    if (answer === null && self.promise) noWindow.add(self.promise)
+    if (answer !== 'replace') return false
+    const current = read()
+    current[id] = { id, fingerprint: fp, addedAt: new Date().toISOString() }
+    write(current)
+    clearHostKeyMark(id)
+    return true
+  })().finally(() => pending.delete(key))
+  self.promise = prompt
+  pending.set(key, prompt)
+  return prompt
 }

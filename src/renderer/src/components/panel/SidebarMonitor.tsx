@@ -1,9 +1,12 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Activity, ChevronDown, ChevronUp, Cpu, HardDrive, MemoryStick, Wifi } from 'lucide-react'
 import { Sparkline } from '../common/Sparkline'
 import { useActiveHost } from './ActiveHostMetrics'
 import { bytes, clsx } from '../../lib/format'
 import { useT } from '../../lib/i18n'
+
+/** Where the summary's dragged height is remembered. */
+const HEIGHT_KEY = 'lanifshell.sidebarMonitor.height'
 
 function rate(bytesPerSec: number): string {
   if (bytesPerSec >= 1048576) return `${(bytesPerSec / 1048576).toFixed(1)} MB/s`
@@ -34,10 +37,58 @@ export function SidebarMonitor(): React.JSX.Element | null {
   const t = useT()
   const { server, metrics } = useActiveHost()
   const [open, setOpen] = useState(true)
+  const [height, setHeight] = useState<number | null>(() => {
+    try {
+      const n = Number(localStorage.getItem(HEIGHT_KEY))
+      return Number.isFinite(n) && n >= 120 ? n : null
+    } catch {
+      return null
+    }
+  })
+  const root = useRef<HTMLDivElement | null>(null)
+  const drag = useRef<{ y: number; h: number } | null>(null)
+
+  // Dragging the strip at the top of the summary changes how much of the left
+  // column it takes. Up is bigger, which is the direction the mouse moves when
+  // somebody wants more of something at the bottom of the screen.
+  const onResizeDown = (e: React.PointerEvent<HTMLDivElement>): void => {
+    const el = root.current
+    if (!el) return
+    drag.current = { y: e.clientY, h: el.getBoundingClientRect().height }
+    e.currentTarget.setPointerCapture(e.pointerId)
+  }
+  const onResizeMove = (e: React.PointerEvent<HTMLDivElement>): void => {
+    const d = drag.current
+    if (!d) return
+    const parentH = root.current?.parentElement?.clientHeight ?? window.innerHeight
+    const next = Math.round(
+      Math.min(parentH * 0.85, Math.max(120, d.h + (d.y - e.clientY)))
+    )
+    setHeight(next)
+  }
+  const onResizeUp = (e: React.PointerEvent<HTMLDivElement>): void => {
+    if (!drag.current) return
+    drag.current = null
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId)
+    } catch {
+      // Not captured on this element any more.
+    }
+    try {
+      const h = root.current?.getBoundingClientRect().height
+      if (h) localStorage.setItem(HEIGHT_KEY, String(Math.round(h)))
+    } catch {
+      // The size still applies for this session.
+    }
+  }
+
   if (!server || !metrics) return null
 
   const m = metrics
   const host = m.host
+  // Partition list for the disk card: worst first, so the one that is filling
+  // is visible without scrolling a narrow column.
+  const mounts = [...(host?.mounts ?? [])].sort((a, b) => b.usedPercent - a.usedPercent)
   const stats = [
     { key: 'cpu', label: t('panel.monitorStrip.cpu'), pct: m.cpu, history: m.cpuHistory, icon: <Cpu size={12} /> },
     { key: 'ram', label: t('panel.monitorStrip.memory'), pct: m.ram, history: m.ramHistory, icon: <MemoryStick size={12} /> },
@@ -89,7 +140,19 @@ export function SidebarMonitor(): React.JSX.Element | null {
   }
 
   return (
-    <div className={clsx('sidebar-monitor', open && 'open')}>
+    <div
+      ref={root}
+      className={clsx('sidebar-monitor', open && 'open')}
+      style={height === null ? undefined : { height, maxHeight: 'none' }}
+    >
+      <div
+        className="sm-resize"
+        title={t('panel.monitorStrip.resize')}
+        onPointerDown={onResizeDown}
+        onPointerMove={onResizeMove}
+        onPointerUp={onResizeUp}
+        onPointerCancel={onResizeUp}
+      />
       <button className="sm-toggle" onClick={() => setOpen((v) => !v)} title={t('panel.monitorStrip.title')}>
         <Activity size={12} />
         <span className="sm-host mono">{server.name}</span>
@@ -128,23 +191,51 @@ export function SidebarMonitor(): React.JSX.Element | null {
                   {s.pct.toFixed(0)}%
                 </b>
               </div>
-              <div className="ms-bar">
-                <span
-                  style={{
-                    width: `${Math.min(100, s.pct)}%`,
-                    background: s.key === 'disk' ? 'var(--ok)' : tone(s.pct)
-                  }}
+              {s.key !== 'disk' && (
+                <div className="ms-bar">
+                  <span
+                    style={{
+                      width: `${Math.min(100, s.pct)}%`,
+                      background: tone(s.pct)
+                    }}
+                  />
+                </div>
+              )}
+              {s.key !== 'disk' && (
+                <Sparkline
+                  data={s.history}
+                  color={tone(s.pct)}
+                  height={14}
                 />
-              </div>
-              <Sparkline
-                data={s.history}
-                color={s.key === 'disk' ? 'var(--ok)' : tone(s.pct)}
-                height={14}
-              />
+              )}
               {detailFor(s.key) && (
                 <span className="sm-card-detail mono" title={detailFor(s.key)}>
                   {detailFor(s.key)}
                 </span>
+              )}
+              {s.key === 'disk' && mounts.length > 0 && (
+                <div className="sm-mounts">
+                  {mounts.map((mt) => (
+                    <div
+                      className="sm-mount"
+                      key={mt.mount}
+                      title={`${mt.mount} · ${mt.usedPercent}% · ${bytes(mt.usedKb * 1024)} / ${bytes(mt.totalKb * 1024)}`}
+                    >
+                      <div className="sm-mount-head">
+                        <span className="mono ellipsis">{mt.mount}</span>
+                        <span className="mono">{mt.usedPercent}%</span>
+                      </div>
+                      <div className="sm-mount-bar">
+                        <span
+                          style={{
+                            width: `${Math.min(100, Math.max(0, mt.usedPercent))}%`,
+                            background: 'var(--ok)'
+                          }}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
               )}
             </div>
           ))}

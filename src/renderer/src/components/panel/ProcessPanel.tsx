@@ -127,7 +127,15 @@ function compare(a: RemoteProcess, b: RemoteProcess, key: SortKey): number {
  * the same list can be read by CPU, memory, age or owner without retyping the
  * filter.
  */
-export function ProcessPanel({ visible = true }: { visible?: boolean }): React.JSX.Element {
+export function ProcessPanel({
+  visible = true,
+  embedded = false
+}: {
+  visible?: boolean
+  /** Rendered inside the monitor card: no window chrome, no duplicate title,
+   *  and the table fills the card's fixed height instead of 95vh. */
+  embedded?: boolean
+}): React.JSX.Element {
   const t = useT()
   const server = useActiveHost().server
 
@@ -300,35 +308,37 @@ export function ProcessPanel({ visible = true }: { visible?: boolean }): React.J
   const shown = Math.min(rows.length, MAX_ROWS)
 
   return (
-    <div className="center-panel process-panel">
-        <div className="process-head">
-          <div className="process-head-text">
-            <h2>{t('processes.remote.title')}</h2>
-            <span className="faint">
-              {t('processes.remote.subtitle', { host: server.name || server.host })}
-            </span>
+    <div className={clsx('center-panel process-panel', embedded && 'embedded')}>
+        {!embedded && (
+          <div className="process-head">
+            <div className="process-head-text">
+              <h2>{t('processes.remote.title')}</h2>
+              <span className="faint">
+                {t('processes.remote.subtitle', { host: server.name || server.host })}
+              </span>
+            </div>
+            <span className="spacer" />
+            {data && (
+              <span className="faint mono" style={{ fontSize: 'var(--fs-sm)' }}>
+                {t('processes.remote.count', { shown, total })}
+              </span>
+            )}
+            <button
+              className="icon-btn"
+              onClick={() => setNonce((n) => n + 1)}
+              title={t('processes.remote.refresh')}
+              disabled={loading}
+            >
+              <RefreshCw size={15} className={loading ? 'spin' : undefined} />
+            </button>
           </div>
-          <span className="spacer" />
-          {data && (
-            <span className="faint mono" style={{ fontSize: 'var(--fs-sm)' }}>
-              {t('processes.remote.count', { shown, total })}
-            </span>
-          )}
-          <button
-            className="icon-btn"
-            onClick={() => setNonce((n) => n + 1)}
-            title={t('processes.remote.refresh')}
-            disabled={loading}
-          >
-            <RefreshCw size={15} className={loading ? 'spin' : undefined} />
-          </button>
-        </div>
+        )}
 
         <div className="process-toolbar">
           <Search size={14} className="faint" />
           <input
             className="input"
-            autoFocus
+            autoFocus={!embedded}
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
             placeholder={t('processes.remote.filter')}

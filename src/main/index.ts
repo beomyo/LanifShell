@@ -21,6 +21,8 @@ import {
   poolList,
   poolClose,
   poolEvictServer,
+  poolCloseIdleServer,
+  closeServerSessions,
   sshExec,
   sshExecStream,
   sshOpenFresh,
@@ -228,7 +230,12 @@ import { tunnelStart, tunnelStop, tunnelList, tunnelDisposeAll } from './service
 import { rdpAdvisory, rdpLastError, rdpMintTicket, stopRdpRelay } from './services/rdpRelay'
 import type { RdpDesktopSize } from '../shared/rdp'
 import type { TunnelConfig, TunnelSshConfig } from '../shared/tunnel'
-import { knownHostList, knownHostForget } from './services/knownhosts'
+import {
+  knownHostList,
+  knownHostForget,
+  setHostKeyPrompter,
+  type HostKeyAnswer
+} from './services/knownhosts'
 import { confirmRecord, confirmSecretOwner, heldRecords, pendingWorkspace, seedLinkMarks } from './services/syncTrust'
 import { keychainOnly, moveCredentialsToVault } from './services/credentialMove'
 import { credentialToStore, vaultLinkOf } from './services/credentialLink'
@@ -1107,6 +1114,48 @@ setSshPrompter((req: KeyboardRequest) => {
   })
 })
 
+/**
+ * The first-connection question, drawn by the renderer.
+ *
+ * This was an OS message box — the one dialog in the app that ignored its theme
+ * and typography, and it is the FIRST thing a new server shows. The renderer
+ * already has the modal primitive, the translations and the fingerprint
+ * formatting rules, so the question travels as data and the answer comes back
+ * on a channel of its own.
+ *
+ * No window is a refusal (`null`), not a Cancel: the connection that asked
+ * reports "nobody could be asked" rather than claiming the user declined.
+ */
+let hostKeySeq = 0
+const pendingHostKeys = new Map<string, (answer: HostKeyAnswer) => void>()
+
+ipcMain.on('ssh:hostkey-reply', (_e, id: string, answer: HostKeyAnswer) => {
+  const resolve = pendingHostKeys.get(id)
+  if (!resolve) return
+  pendingHostKeys.delete(id)
+  // Only the two answers this side acts on get through; anything else — a
+  // stale dialog, a hand-crafted message — is a refusal.
+  resolve(answer === 'trust' || answer === 'replace' ? answer : 'cancel')
+})
+
+setHostKeyPrompter((q) => {
+  const target = mainWindow
+  if (!target || target.isDestroyed()) return Promise.resolve(null)
+  if (target.isMinimized()) target.restore()
+  if (!target.isVisible()) target.show()
+  const id = `hostkey-${hostKeySeq++}`
+  return new Promise<HostKeyAnswer>((resolve) => {
+    pendingHostKeys.set(id, resolve)
+    target.webContents.send('ssh:hostkey-prompt', { promptId: id, ...q })
+    // The old native sheet waited forever. A person comparing fingerprints may
+    // take minutes, so this fuse is generous; when it fires the connection is
+    // refused, which is the safe end of an unanswered trust question.
+    setTimeout(() => {
+      if (pendingHostKeys.delete(id)) resolve('cancel')
+    }, 300000)
+  })
+})
+
 
 // ---- Cloud providers (Google Cloud, AWS, Azure) ----
 // Detection, authentication state and resource discovery for the connection
@@ -1197,6 +1246,25 @@ ipcMain.handle('ssh:pool-close', (_e, key: string) => poolClose(key))
 ipcMain.handle('ssh:pool-evict', (_e, serverId: string) =>
   typeof serverId === 'string' && serverId !== '' ? poolEvictServer(serverId) : 0
 )
+/**
+ * Let go of a server whose last tab was closed.
+ *
+ * Closing a terminal already ends its channel; what used to survive was
+ * everything cached on top of it — the SFTP browser's channel, the metrics
+ * collector's, and the pooled master they shared. Dropping those caches
+ * releases their references first, then any pooled connection nothing else is
+ * riding is closed. A host still watched by the fleet sampler, a tunnel or a
+ * mounted share keeps its connection, which is the whole point of checking the
+ * references rather than closing by key alone.
+ */
+ipcMain.handle('ssh:disconnect-server', (_e, serverId: string): number => {
+  if (typeof serverId !== 'string' || serverId === '') return 0
+  closeServerSessions(serverId)
+  localFilesDisconnect(serverId)
+  sftpDisconnect(serverId)
+  metricsDisconnect(serverId)
+  return poolCloseIdleServer(serverId)
+})
 ipcMain.handle('ssh:pool-idle', (_e, minutes: number) => setPoolIdle(minutes))
 // The clipboard, for the renderer. Electron deprecated the `clipboard` module
 // in renderer processes -- the preload counts as one -- and logged a warning on

@@ -1393,6 +1393,53 @@ export function poolEvictServer(serverId: string): number {
   return evicted
 }
 
+/**
+ * Close the pooled connections to a server that nothing is using any more.
+ *
+ * The pool is unlimited on purpose — it is what keeps a two-factor host from
+ * asking for a code on every new tab — but leaving a master alive forever after
+ * the user closed the last tab means the TCP socket, and the server-side session
+ * behind it, outlive the thing they closed. This is the other half of that
+ * policy: an idle entry belonging to this server is torn down rather than kept.
+ *
+ * ONLY entries with no references. A folder share, a database tunnel, a running
+ * transfer or the fleet sampler can still be riding the same connection, and
+ * cutting those would turn "close this tab" into a dropped transfer or a
+ * disconnected database. When something else holds it, closing the tab changes
+ * nothing here and the connection ends when that thing lets go.
+ */
+export function poolCloseIdleServer(serverId: string): number {
+  let closed = 0
+  for (const [key, conn] of [...pool]) {
+    if (!keyOwnsServer(key, serverId)) continue
+    if (conn.refs > 0) continue
+    if (conn.idle) clearTimeout(conn.idle)
+    pool.delete(key)
+    destroy(conn)
+    closed++
+  }
+  return closed
+}
+
+/**
+ * End every terminal session to a server, the way closing its last tab does.
+ *
+ * The renderer asks for this after it has dropped the tabs, and the unmount
+ * that actually closes each pane's channel happens a frame later. Waiting for
+ * it would make the pool close race the release; closing the sessions here
+ * makes the order deterministic, and `cleanup` is idempotent for the pane's
+ * later `sshClose` (the session is already gone by then).
+ */
+export function closeServerSessions(serverId: string): number {
+  let closed = 0
+  for (const [sessionId, s] of [...sessions]) {
+    if (s.serverId !== serverId) continue
+    cleanup(sessionId)
+    closed++
+  }
+  return closed
+}
+
 export function release(conn: PooledConnection): void {
   conn.refs--
   if (conn.refs > 0) return

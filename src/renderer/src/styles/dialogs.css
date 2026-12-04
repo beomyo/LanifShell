@@ -252,3 +252,99 @@
   max-width: 60ch;
   font-size: var(--fs-sm);
 }
+
+/* --------------------------------------------------------------------------
+   Host key / first connection
+   --------------------------------------------------------------------------
+   The trust question is the first thing a new server shows, so it gets the
+   same card grammar as the rest of the app: a tinted banner that carries the
+   severity, the fingerprint as the one piece of data worth copying, and a
+   command to verify it from the server's own console. */
+
+.hk-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.hk-banner {
+  display: flex;
+  gap: 10px;
+  padding: 10px 12px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  border-left: 3px solid var(--info);
+  border-radius: 8px;
+}
+.hk-banner > svg {
+  flex: none;
+  margin-top: 1px;
+  color: var(--info);
+}
+.hk-banner.warn {
+  background: var(--warn-soft);
+  border-left-color: var(--warn);
+}
+.hk-banner.warn > svg {
+  color: var(--warn);
+}
+.hk-banner.danger {
+  background: var(--danger-soft);
+  border-left-color: var(--danger);
+}
+.hk-banner.danger > svg {
+  color: var(--danger);
+}
+.hk-message {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+.hk-detail {
+  margin: 6px 0 0;
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+  line-height: 1.55;
+}
+.hk-fingerprints {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  background: var(--bg-terminal);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+}
+.hk-fp-row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+.hk-fp-label {
+  flex: none;
+  width: 6.5em;
+  color: var(--text-faint);
+  font-size: var(--fs-xs);
+}
+.hk-fp {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--text);
+  font-size: var(--fs-xs);
+}
+.hk-compare {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--fs-xs);
+}
+.hk-compare code {
+  padding: 6px 8px;
+  overflow-wrap: anywhere;
+  color: var(--text-muted);
+  background: var(--bg-terminal);
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+}

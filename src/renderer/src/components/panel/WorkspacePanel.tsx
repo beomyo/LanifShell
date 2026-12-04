@@ -15,7 +15,6 @@ import {
   Server as ServerIcon,
   Monitor as MonitorIcon,
   Activity,
-  ListTree,
   HardDrive,
   Box,
   Download
@@ -40,7 +39,6 @@ import { PaneGrid } from './PaneGrid'
 import { SftpView } from './SftpView'
 import { RdpView } from './RdpView'
 import { MonitorPanel } from './MonitorPanel'
-import { ProcessPanel } from './ProcessPanel'
 import type { Server, Tab } from '../../types'
 import { useUi, type CenterView } from '../../store/ui'
 import { useT } from '../../lib/i18n'
@@ -486,8 +484,7 @@ export function WorkspacePanel(): React.JSX.Element {
             {(
               [
                 { id: 'terminal', label: tr('panel.view.terminal'), icon: <TerminalIcon size={14} /> },
-                { id: 'monitor', label: tr('panel.monitorStrip.title'), icon: <Activity size={14} /> },
-                { id: 'processes', label: tr('panel.processes.button'), icon: <ListTree size={14} /> }
+                { id: 'monitor', label: tr('panel.monitorStrip.title'), icon: <Activity size={14} /> }
               ] as { id: CenterView; label: string; icon: React.ReactNode }[]
             ).map((v) => (
               <button
@@ -571,11 +568,6 @@ export function WorkspacePanel(): React.JSX.Element {
       {centerVisited.current.has('monitor') && (
         <div className="workspace-alt" style={{ display: centerView === 'monitor' ? 'flex' : 'none' }}>
           <MonitorPanel visible={centerView === 'monitor'} />
-        </div>
-      )}
-      {centerVisited.current.has('processes') && (
-        <div className="workspace-alt" style={{ display: centerView === 'processes' ? 'flex' : 'none' }}>
-          <ProcessPanel visible={centerView === 'processes'} />
         </div>
       )}
     </div>

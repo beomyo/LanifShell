@@ -37,6 +37,8 @@ export interface LiveMetrics {
   /** Receive+transmit errors and drops per second. */
   netErrs: number
   netDrops: number
+  /** Per-interface byte rates, keyed by the name the host printed. */
+  ifaceRates: Record<string, { rx: number; tx: number }>
   /** Percentage of transmitted TCP segments that were retransmitted. */
   retransPct: number
   /** The collector's own round trip, milliseconds. Null on a cache hit. */
@@ -67,6 +69,8 @@ interface CounterSnapshot {
   tcpRetrans: number
   uptime: number
   oom: number
+  /** Cumulative bytes per interface, for the per-NIC rates. */
+  iface: Record<string, { rx: number; tx: number }>
   t: number
 }
 
@@ -106,6 +110,7 @@ function initial(server: Server): LiveMetrics {
     swapOut: 0,
     netErrs: 0,
     netDrops: 0,
+    ifaceRates: {},
     retransPct: 0,
     latencyMs: null,
     rebootAt: null,
@@ -229,6 +234,19 @@ export function useServerMetrics(
           const swapOut = rate(d.swapOutPages, prev?.swapOut ?? 0)
           const netErrs = rate(d.netErrs, prev?.errs ?? 0)
           const netDrops = rate(d.netDrops, prev?.drops ?? 0)
+          // One rate per interface, from the same two samples. An interface
+          // that appeared since the last poll starts at zero rather than
+          // reporting its whole boot-time counter as one interval's traffic.
+          const ifaceRates: Record<string, { rx: number; tx: number }> = {}
+          for (const st of d.ifaceStats ?? []) {
+            const was = prev?.iface[st.name]
+            ifaceRates[st.name] = was && dtSec > 0
+              ? {
+                  rx: Math.max(0, st.rxBytes - was.rx) / dtSec,
+                  tx: Math.max(0, st.txBytes - was.tx) / dtSec
+                }
+              : { rx: 0, tx: 0 }
+          }
           const outSegs = rebooted ? 0 : d.tcpOutSegs != null ? Math.max(0, d.tcpOutSegs - (prev?.tcpOut ?? d.tcpOutSegs)) : 0
           const retrans =
             rebooted || d.tcpRetransSegs == null
@@ -259,6 +277,9 @@ export function useServerMetrics(
               : (d.tcpRetransSegs ?? prev?.tcpRetrans ?? 0),
             uptime: d.uptime,
             oom: rebooted ? (d.oomKills ?? 0) : (d.oomKills ?? prev?.oom ?? 0),
+            iface: Object.fromEntries(
+              (d.ifaceStats ?? []).map((st) => [st.name, { rx: st.rxBytes, tx: st.txBytes }])
+            ),
             t: now
           }
           // A sweep that could not read the CPU or the memory holds the last
@@ -298,6 +319,7 @@ export function useServerMetrics(
             swapOut,
             netErrs,
             netDrops,
+            ifaceRates,
             retransPct,
             // A cache hit carries no measurement, so the last real one stays.
             latencyMs: res.rttMs ?? s.latencyMs,

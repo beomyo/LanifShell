@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 
-export type CenterView = 'terminal' | 'monitor' | 'processes'
+export type CenterView = 'terminal' | 'monitor'
 
 interface UiState {
   /** Which of the four middle views is showing. Session-only: where somebody

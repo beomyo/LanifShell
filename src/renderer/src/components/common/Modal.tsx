@@ -80,6 +80,15 @@ interface ModalProps {
    * of the host's MaxAuthTries. See SshPrompt's `cancel`.
    */
   dismissible?: boolean
+  /**
+   * Focus Cancel, not the commit, when the dialog opens.
+   *
+   * The default — focus the primary button — is right for a Save. It is wrong
+   * for "trust this unknown server": there the safe answer is the default, so
+   * a reflexive Enter must refuse rather than establish trust. Same reason a
+   * destructive confirm focuses Cancel, without forcing its red styling.
+   */
+  focusCancel?: boolean
 }
 
 // ---------------------------------------------------------------- layering
@@ -183,24 +192,26 @@ const focusables = (root: HTMLElement): HTMLElement[] =>
  * that a reflexive Enter cannot delete or send to production -- else the
  * dialog itself.
  */
-function initialFocus(dialog: HTMLElement): HTMLElement {
+function initialFocus(dialog: HTMLElement, cancelFirst: boolean): HTMLElement {
   const footer = dialog.querySelector('.modal-footer')
   const confirm = footer?.querySelector<HTMLButtonElement>('button.primary:not(:disabled), button.danger:not(:disabled)')
   const cancel = footer?.querySelector<HTMLButtonElement>('button.secondary:not(:disabled)')
-  if (confirm?.classList.contains('danger')) return cancel ?? confirm
+  if (cancelFirst || confirm?.classList.contains('danger')) return cancel ?? confirm ?? dialog
   return confirm ?? dialog
 }
 
-function useDialogFocus(ref: RefObject<HTMLDivElement | null>, top: boolean): void {
+function useDialogFocus(ref: RefObject<HTMLDivElement | null>, top: boolean, cancelFirst: boolean): void {
   // Read during the first render, before any autoFocus inside the dialog runs.
   const [opener] = useState(() => document.activeElement as HTMLElement | null)
   const topRef = useRef(top)
   topRef.current = top
+  const cancelFirstRef = useRef(cancelFirst)
+  cancelFirstRef.current = cancelFirst
 
   useLayoutEffect(() => {
     const dialog = ref.current
     if (!dialog) return
-    if (!dialog.contains(document.activeElement)) initialFocus(dialog).focus()
+    if (!dialog.contains(document.activeElement)) initialFocus(dialog, cancelFirstRef.current).focus()
     return () => {
       const now = document.activeElement
       if (opener?.isConnected && opener !== document.body && (now === document.body || now === null || dialog.contains(now))) {
@@ -248,7 +259,8 @@ export function Modal({
   footer,
   size = 'md',
   priority = 0,
-  dismissible = true
+  dismissible = true,
+  focusCancel = false
 }: ModalProps): React.JSX.Element {
   const t = useT()
   const ref = useRef<HTMLDivElement>(null)
@@ -257,7 +269,7 @@ export function Modal({
   // the guard one Escape closes every open dialog at once -- including ones
   // the user cannot see, whose close is not always harmless.
   useClickOutside(ref, onClose, dismissible && top)
-  useDialogFocus(ref, top)
+  useDialogFocus(ref, top, focusCancel)
   const hasFooter = confirm !== undefined || footer !== undefined || footerNote !== undefined
   return (
     <div className="scrim" style={{ '--modal-layer': layer } as React.CSSProperties}>

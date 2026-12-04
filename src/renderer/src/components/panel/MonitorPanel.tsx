@@ -2,34 +2,24 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Activity,
   AlertTriangle,
-  BellOff,
-  Check,
   ChevronRight,
   Cpu,
-  Gauge,
   HardDrive,
   Loader2,
+  MemoryStick,
   Network,
   RefreshCw,
   Search,
   Server as ServerIcon,
-  Thermometer,
   X
 } from 'lucide-react'
 import { Sparkline } from '../common/Sparkline'
 import { DockerPanel } from './DockerPanel'
+import { ProcessPanel } from './ProcessPanel'
 import { useActiveHost } from './ActiveHostMetrics'
 import { useCapacityReport } from '../../hooks/useCapacityReport'
 import { useFleet } from '../../store/fleet'
 import { useApp } from '../../store/app'
-import {
-  acknowledgeAlert,
-  hostThreshold,
-  INODE_DANGER,
-  LOAD_DANGER,
-  snoozeAlert,
-  useAlerts
-} from '../../store/alerts'
 import { sshTargetFor } from '../../lib/ssh'
 import { bytes, clsx, rate } from '../../lib/format'
 import { useT } from '../../lib/i18n'
@@ -45,9 +35,7 @@ import {
 } from '../../../../shared/listeningPorts'
 import { LOCAL_ID, LOCAL_TARGET } from '../../../../shared/execTarget'
 import type { SysInfo } from '../../../../shared/sysinfo'
-import type { HardwareInfo } from '../../../../shared/hardware'
 import type { UnitDetail } from '../../../../shared/unitDetail'
-import type { RemoteProcessesInfo } from '../../../../shared/remoteProcesses'
 import type { Server } from '../../types'
 
 const execTargetFor = (server: Server): ReturnType<typeof sshTargetFor> =>
@@ -86,17 +74,10 @@ function serviceStatus(s: { active: string; sub: string }): {
   return { key: 'other', tone: 'muted', raw: s.sub || s.active }
 }
 
-const asPct = (v: number | null | undefined): string =>
-  v === null || v === undefined ? '—' : `${v.toFixed(0)}%`
-
 function tone(pct: number): string {
   if (pct >= 90) return 'var(--danger)'
   if (pct >= 75) return 'var(--warn)'
   return 'var(--ok)'
-}
-
-function mib(kb: number | null): string {
-  return kb === null ? '—' : bytes(kb * 1024)
 }
 
 function comparePorts(a: ListeningPort, b: ListeningPort, key: PortSort): number {
@@ -116,15 +97,6 @@ function comparePorts(a: ListeningPort, b: ListeningPort, key: PortSort): number
 }
 
 const portKey = (p: ListeningPort): string => `${p.proto}|${p.address}|${p.port}`
-
-interface AlertChip {
-  key: string
-  text: string
-  tone: 'danger' | 'warn' | 'ok'
-  /** Set for the readings the alert store tracks, so the chip can be snoozed
-   *  or acknowledged from here instead of sending the reader to Settings. */
-  kind?: 'cpu' | 'ram' | 'inode' | 'load'
-}
 
 /**
  * The host monitor.
@@ -151,8 +123,6 @@ export function MonitorPanel({ visible = true }: { visible?: boolean }): React.J
   const [sys, setSys] = useState<SysInfo | { error: string } | null>(null)
   const [net, setNet] = useState<NetworkInfo | { error: string } | null>(null)
   const [ports, setPorts] = useState<ListeningPortsInfo | { error: string } | null>(null)
-  const [hw, setHw] = useState<HardwareInfo | { error: string } | null>(null)
-  const [procs, setProcs] = useState<RemoteProcessesInfo | null>(null)
   const [proto, setProto] = useState<ProtoFilter>('tcp')
   const [portFilter, setPortFilter] = useState('')
   const [portSort, setPortSort] = useState<PortSort>('port')
@@ -162,12 +132,9 @@ export function MonitorPanel({ visible = true }: { visible?: boolean }): React.J
   const [openUnit, setOpenUnit] = useState<string | null>(null)
   const [unitDetail, setUnitDetail] = useState<UnitDetail | { error: string } | null>(null)
   const [unitLoading, setUnitLoading] = useState(false)
-  const [coreSel, setCoreSel] = useState<number | null>(null)
 
   const refreshMs = useApp((s) => clampMonitorRefresh(s.settings.monitorRefreshMs))
   const refreshSeconds = refreshMs / 1000
-  const alertSettings = useApp((s) => s.settings)
-  const alertState = useAlerts((s) => s.active)
 
   const real = server?.demo === false
   const local = server?.id === LOCAL_ID
@@ -186,7 +153,6 @@ export function MonitorPanel({ visible = true }: { visible?: boolean }): React.J
     setSys(null)
     setNet(null)
     setPorts(null)
-    setHw(null)
     void window.lanifshell?.fleet
       ?.sysinfo?.(target)
       .then((r) => live && setSys(r))
@@ -199,44 +165,10 @@ export function MonitorPanel({ visible = true }: { visible?: boolean }): React.J
       ?.listeningPorts?.(target)
       .then((r) => live && setPorts(r))
       .catch((e: unknown) => live && setPorts({ error: e instanceof Error ? e.message : String(e) }))
-    void window.lanifshell?.fleet
-      ?.hardware?.(target)
-      .then((r) => live && setHw(r))
-      .catch((e: unknown) => live && setHw({ error: e instanceof Error ? e.message : String(e) }))
     return () => {
       live = false
     }
   }, [server, real, nonce, visible])
-
-  // The process summary is the one read this panel owns. Ten seconds, and only
-  // while the panel is on screen: a process list is a living thing, and paying
-  // for it at the monitor's two-second cadence would compete with the terminal
-  // on the same connection.
-  useEffect(() => {
-    if (!server || !real || !visible) return
-    let live = true
-    let timer: ReturnType<typeof setTimeout> | null = null
-    const target = execTargetFor(server)
-    const load = async (): Promise<void> => {
-      if (document.visibilityState === 'hidden') {
-        timer = setTimeout(() => void load(), 10_000)
-        return
-      }
-      try {
-        const r = await window.lanifshell?.fleet?.processes?.(target)
-        if (live && r && !('error' in r)) setProcs(r)
-      } catch {
-        // The processes card says nothing rather than claiming the host has no
-        // processes; the metrics strip already reports unreachability.
-      }
-      if (live) timer = setTimeout(() => void load(), 10_000)
-    }
-    void load()
-    return () => {
-      live = false
-      if (timer) clearTimeout(timer)
-    }
-  }, [server, real, visible, nonce])
 
   useEffect(() => {
     if (!openUnit || !server || !real || !visible) return
@@ -256,8 +188,6 @@ export function MonitorPanel({ visible = true }: { visible?: boolean }): React.J
   useEffect(() => {
     setOpenUnit(null)
     setUnitDetail(null)
-    setProcs(null)
-    setCoreSel(null)
   }, [server?.id, server?.rev])
 
   const facts = useFleet((st) => (server ? st.facts[server.id]?.facts ?? null : null))
@@ -339,15 +269,6 @@ export function MonitorPanel({ visible = true }: { visible?: boolean }): React.J
     })
   }, [orderedServices, svcFilter, svcQuery])
 
-  const topCpu = useMemo(() => {
-    if (!procs) return []
-    return [...procs.processes].sort((a, b) => b.cpu - a.cpu).slice(0, 5)
-  }, [procs])
-  const topMem = useMemo(() => {
-    if (!procs) return []
-    return [...procs.processes].sort((a, b) => b.mem - a.mem).slice(0, 5)
-  }, [procs])
-
   if (!server) {
     return (
       <div className="center-panel monitor-panel">
@@ -395,10 +316,8 @@ export function MonitorPanel({ visible = true }: { visible?: boolean }): React.J
   ].filter((c) => c.value !== null && c.value !== undefined && c.value >= 0.05)
 
   const sysVal = sys && 'osName' in sys ? sys : null
-  const hwVal = hw && !('error' in hw) ? hw : null
   const portsVal = ports && !('error' in ports) ? ports : null
 
-  const readOnlyMounts = mounts.filter((mt) => mt.readOnly === true)
   const diskTrend = capacity.report?.trends.find((tr) => tr.metric === 'diskPct') ?? null
   const diskForecast = diskTrend?.forecast ?? null
 
@@ -415,59 +334,17 @@ export function MonitorPanel({ visible = true }: { visible?: boolean }): React.J
             : t('panel.monitor.ntp.synced')
           : t('panel.monitor.ntp.unsynced')
 
-  // Grouped so the identity rows that are always meaningful stay at the top
-  // and the long tail of memory/disk/system fields does not tower over the
-  // cards beside it. Rows the host could not answer are dropped rather than
-  // printed as a column of dashes.
+  // Identity, then only the facts that are NOT already on another card. Memory
+  // and load live in the overview and the memory card, disk usage in the disk
+  // card, latency and addresses in the network card; repeating them here was
+  // a second place for one reading to disagree with itself.
   const identityInfo: [string, string][] = [
     [t('panel.monitor.info.hostname'), host?.hostname ?? server.name],
     [t('panel.monitor.info.os'), sysVal?.osName || distro || server.os],
     [t('panel.monitor.info.kernel'), sysVal?.kernel || host?.kernel || '—'],
     [t('panel.sysinfo.arch'), sysVal?.arch || '—'],
     [t('panel.sysinfo.cpuModel'), sysVal?.cpuModel || '—'],
-    [t('panel.monitor.info.cores'), t('panel.monitor.vcpu', { count: cores })],
     [t('panel.sysinfo.cpuMhz'), sysVal?.cpuMhz ? `${sysVal.cpuMhz} MHz` : '—']
-  ]
-  const memoryInfo: [string, string][] = [
-    [t('panel.monitor.info.memory'), host ? bytes(host.memTotal) : sysVal?.memTotalKb ? mib(sysVal.memTotalKb) : '—'],
-    [
-      t('panel.monitor.info.usedMemory'),
-      host
-        ? `${bytes(host.memUsed)}${host.memPct === null ? '' : ` (${host.memPct.toFixed(0)}%)`}`
-        : '—'
-    ],
-    [t('panel.monitor.info.availableMemory'), host?.memAvailable ? bytes(host.memAvailable) : '—'],
-    [t('panel.monitor.info.freeMemory'), host?.memFree ? bytes(host.memFree) : '—'],
-    [t('panel.monitor.info.cache'), host?.memCache ? bytes(host.memCache) : '—'],
-    [
-      t('panel.monitor.info.swap'),
-      swapTotal > 0
-        ? `${bytes(swapUsed)} / ${bytes(swapTotal)}${swapPct === null ? '' : ` (${swapPct.toFixed(0)}%)`}`
-        : host?.swapTotal !== undefined
-          ? t('panel.monitor.swapNone')
-          : '—'
-    ],
-    [t('panel.monitor.info.load'), loadText + loadPerCore],
-    [
-      t('panel.monitor.info.processes'),
-      host?.procTotal != null
-        ? t('panel.monitor.procCount', { running: host.procRunning ?? 0, total: host.procTotal })
-        : '—'
-    ],
-    [t('panel.monitor.info.oomKills'), host?.oomKills != null ? String(host.oomKills) : '—']
-  ]
-  const diskInfo: [string, string][] = [
-    [
-      t('panel.monitor.info.usedDisk', { root: host?.diskRoot ?? '/' }),
-      host
-        ? `${bytes(host.diskUsed)} / ${bytes(host.diskTotal)}${host.diskPct === null ? '' : ` (${host.diskPct.toFixed(0)}%)`}`
-        : '—'
-    ],
-    [
-      t('panel.monitor.info.inodes', { root: host?.diskRoot ?? '/' }),
-      host?.inodePct == null ? '—' : asPct(host.inodePct)
-    ],
-    [t('panel.monitor.info.readOnlyMounts'), t('panel.monitor.count', { count: readOnlyMounts.length })]
   ]
   const systemInfo: [string, string][] = [
     [t('panel.monitor.info.uptime'), uptime],
@@ -482,13 +359,9 @@ export function MonitorPanel({ visible = true }: { visible?: boolean }): React.J
     [
       t('panel.monitor.info.sessions'),
       sysVal === null ? '—' : t('panel.monitor.count', { count: sysVal.sessions.length })
-    ],
-    [
-      t('panel.monitor.info.latency'),
-      m?.latencyMs != null ? `${Math.round(m.latencyMs)} ms` : '—'
-    ],
-    [t('panel.monitor.info.serverIp'), server.host]
+    ]
   ]
+  const infoRows = [...identityInfo, ...systemInfo].filter(([, v]) => v !== '—')
 
   // The live strip reads the same poll the four sidebar gauges do.
   const cpuVal = m?.cpu ?? 0
@@ -521,116 +394,11 @@ export function MonitorPanel({ visible = true }: { visible?: boolean }): React.J
   ]
 
   /**
-   * Only things that need acting on. An idle, healthy host shows no strip at
-   * all, so the absence of this row is itself the all-clear.
-   *
-   * Resource readings use the SAME line the alert store uses — the per-host
-   * threshold for CPU and memory, the fixed danger lines for inodes and load —
-   * so the strip and the status-bar chip cannot disagree about one host.
+   * The status strip was removed deliberately. A monitor is a display of the
+   * host, and the readings themselves already carry their own colour; a second
+   * row of sentences at the top only repeated them and cost vertical space the
+   * cards now use.
    */
-  const cpuLine = hostThreshold(
-    alertSettings.resourceAlertThreshold,
-    alertSettings.resourceAlertThresholds,
-    server.id
-  )
-  const alerts: AlertChip[] = []
-  if (real && m?.error) alerts.push({ key: 'probe', text: t('panel.monitor.alert.probe'), tone: 'danger' })
-  if (failedServices.length > 0) {
-    alerts.push({
-      key: 'services',
-      text: t('panel.monitor.alert.failed', { count: failedServices.length }),
-      tone: 'danger'
-    })
-  }
-  const resourceAlert = (kind: AlertChip['kind'], over: boolean, text: string): void => {
-    if (!over || !kind) return
-    // The reading is shown even when alerting is switched off — this strip is
-    // a display of the host, not a notification. The snooze and acknowledge
-    // actions are attached only when the alert store is actually tracking the
-    // condition, because a button that writes a snooze for a chip the store
-    // does not know about would silence nothing.
-    const tracked = Boolean(alertState[`${server.id}:${kind}`])
-    alerts.push({ key: kind, text, tone: 'warn', ...(tracked ? { kind } : {}) })
-  }
-  resourceAlert('cpu', cpuVal >= cpuLine, t('panel.monitor.alert.cpu', { pct: cpuVal.toFixed(0) }))
-  resourceAlert('ram', ramVal >= cpuLine, t('panel.monitor.alert.memory', { pct: ramVal.toFixed(0) }))
-  resourceAlert(
-    'inode',
-    host?.inodePct != null && host.inodePct > INODE_DANGER,
-    t('panel.monitor.alert.inode', { pct: (host?.inodePct ?? 0).toFixed(0) })
-  )
-  resourceAlert(
-    'load',
-    host?.load1 != null && cores > 0 && host.load1 / cores >= LOAD_DANGER,
-    t('panel.monitor.alert.load', { value: (host?.load1 ?? 0).toFixed(2) })
-  )
-  if (readOnlyMounts.length > 0) {
-    alerts.push({
-      key: 'readonly',
-      text: t('panel.monitor.alert.readOnlyMounts', { count: readOnlyMounts.length }),
-      tone: 'danger'
-    })
-  }
-  // An OOM kill is an event, not a state: the alarm stands for ten minutes and
-  // then the row is simply part of the host's history again.
-  if (m?.oomKills && m.oomAt && Date.now() - m.oomAt < 10 * 60 * 1000) {
-    alerts.push({ key: 'oom', text: t('panel.monitor.alert.oom', { count: m.oomKills }), tone: 'danger' })
-  }
-  if (m?.rebootAt && Date.now() - m.rebootAt < 24 * 60 * 60 * 1000) {
-    alerts.push({
-      key: 'reboot',
-      text: t('panel.monitor.alert.rebooted', { when: new Date(m.rebootAt).toLocaleString() }),
-      tone: 'warn'
-    })
-  }
-  if (m && m.retransPct >= 1) {
-    alerts.push({ key: 'retrans', text: t('panel.monitor.alert.retrans', { pct: m.retransPct.toFixed(1) }), tone: 'warn' })
-  }
-  if (m && (m.netErrs > 0.05 || m.netDrops > 0.05)) {
-    alerts.push({ key: 'neterr', text: t('panel.monitor.alert.netErrors'), tone: 'warn' })
-  }
-  if (m && m.swapIn + m.swapOut > 0.5) {
-    alerts.push({ key: 'swapact', text: t('panel.monitor.alert.swapActivity'), tone: 'warn' })
-  }
-  if (sysVal?.clockOffsetMs != null && Math.abs(sysVal.clockOffsetMs) > 1000) {
-    alerts.push({
-      key: 'clock',
-      text: t('panel.monitor.alert.clock', { ms: Math.round(Math.abs(sysVal.clockOffsetMs)) }),
-      tone: 'warn'
-    })
-  } else if (sysVal?.ntpSynchronized === false) {
-    alerts.push({ key: 'ntp', text: t('panel.monitor.alert.ntp'), tone: 'warn' })
-  }
-  if (sysVal?.rebootRequired === true) {
-    alerts.push({ key: 'rebootreq', text: t('panel.monitor.alert.rebootRequired'), tone: 'warn' })
-  }
-  if (newPorts.size > 0) {
-    alerts.push({ key: 'newports', text: t('panel.monitor.alert.newPorts', { count: newPorts.size }), tone: 'warn' })
-  }
-  if (hwVal) {
-    const failing = hwVal.smart.filter((d) => d.passed === false)
-    if (failing.length > 0) {
-      alerts.push({
-        key: 'smart',
-        text: t('panel.monitor.alert.smart', { count: failing.length }),
-        tone: 'danger'
-      })
-    }
-    const degraded = hwVal.raid.filter((a) => !/^active$/i.test(a.state))
-    if (degraded.length > 0) {
-      alerts.push({ key: 'raid', text: t('panel.monitor.alert.raid'), tone: 'danger' })
-    }
-    const badPool = hwVal.zpools.filter((p) => !/^ONLINE$/i.test(p.health))
-    if (badPool.length > 0) {
-      alerts.push({ key: 'zfs', text: t('panel.monitor.alert.zfs'), tone: 'danger' })
-    }
-    const hot = hwVal.thermal.filter((r) => r.celsius >= 90)
-    if (hot.length > 0) {
-      alerts.push({ key: 'hot', text: t('panel.monitor.alert.hot', { count: hot.length }), tone: 'warn' })
-    }
-  }
-
-  const selectedCore = coreSel !== null ? m?.coreHistory[coreSel] : undefined
 
   return (
     <div className="center-panel monitor-panel">
@@ -665,37 +433,6 @@ export function MonitorPanel({ visible = true }: { visible?: boolean }): React.J
           </div>
         )}
 
-        {alerts.length > 0 && (
-          <div className="mon-alerts" role="status">
-            <span className="mon-alerts-title">
-              <AlertTriangle size={13} /> {t('panel.monitor.alert.title')}
-            </span>
-            {alerts.map((a) => (
-              <span key={a.key} className={clsx('chip', a.tone, a.kind && 'chip-with-actions')}>
-                {a.text}
-                {a.kind && (
-                  <>
-                    <button
-                      className="chip-action"
-                      title={t('panel.monitor.alert.snoozeHour')}
-                      onClick={() => snoozeAlert(server.id, a.kind!, 60 * 60 * 1000)}
-                    >
-                      <BellOff size={10} />
-                    </button>
-                    <button
-                      className="chip-action"
-                      title={t('panel.monitor.alert.acknowledge')}
-                      onClick={() => acknowledgeAlert(server.id, a.kind!)}
-                    >
-                      <Check size={10} />
-                    </button>
-                  </>
-                )}
-              </span>
-            ))}
-          </div>
-        )}
-
         <div className="mon-layout">
         <section className="rp-card mon-overview">
           <h4>
@@ -708,54 +445,137 @@ export function MonitorPanel({ visible = true }: { visible?: boolean }): React.J
             </span>
           </h4>
 
+          <div className="mon-card-scroll">
           <div className="mon-kpis">
             {kpis.map((k) => (
-              <div className="mon-kpi" key={k.key}>
+              <div
+                className={clsx('mon-kpi', k.key === 'disk' && 'mon-kpi-disk')}
+                key={k.key}
+                style={{ borderTopColor: kpiTone(k.key, k.value) }}
+              >
                 <div className="mon-kpi-head">
                   <span>{k.label}</span>
+                  {k.detail && (
+                    <span className="mon-kpi-head-detail mono" title={k.detail}>
+                      {k.detail}
+                    </span>
+                  )}
+                  {/* The forecast belongs on the title line too: below the last
+                      partition bar it was a line of text and then empty space
+                      before the card edge. */}
+                  {k.key === 'disk' && diskForecast?.ok && (
+                    <span
+                      className={clsx(
+                        'mon-kpi-head-detail mono',
+                        diskForecast.days <= 7 && 'warn-text'
+                      )}
+                      title={forecastSentence(t, 'diskPct', diskForecast)}
+                    >
+                      {forecastShort(t, 'diskPct', diskForecast)}
+                    </span>
+                  )}
+                  <span className="spacer" />
                   <b className="mono" style={{ color: kpiTone(k.key, k.value) }}>
                     {k.value.toFixed(0)}%
                   </b>
                 </div>
-                <div className="mon-bar">
-                  <span
-                    style={{
-                      width: `${Math.min(100, Math.max(0, k.value))}%`,
-                      background: kpiTone(k.key, k.value)
-                    }}
-                  />
-                </div>
-                {k.detail && <span className="mon-kpi-detail mono" title={k.detail}>{k.detail}</span>}
-                <Sparkline data={k.history} color={kpiTone(k.key, k.value)} height={28} />
-                {k.key === 'disk' && diskForecast && (
-                  <span
-                    className={clsx(
-                      'mon-kpi-detail mono',
-                      diskForecast.ok && diskForecast.days <= 7 && 'warn-text'
+                {(k.key !== 'disk' || mounts.length === 0) && (
+                  <div className="mon-bar">
+                    <span
+                      style={{
+                        width: `${Math.min(100, Math.max(0, k.value))}%`,
+                        background: kpiTone(k.key, k.value)
+                      }}
+                    />
+                  </div>
+                )}
+                {k.key === 'cpu' && host?.cpuCores && host.cpuCores.length > 0 && (
+                  <div className="mon-kpi-cores" title={t('panel.monitor.perCore')}>
+                    {host.cpuCores.map((v, i) => (
+                      <div className="mon-kpi-core" key={i} title={`CPU ${i} · ${v.toFixed(1)}%`}>
+                        <span
+                          style={{
+                            height: `${Math.max(4, Math.min(100, v))}%`,
+                            background: tone(v)
+                          }}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {/* Disk is the one figure that is not one number: a host has
+                    several filesystems, and each gets its own progress. No
+                    trend line — the bars are the reading. */}
+                {k.key === 'disk' && mounts.length > 0 ? (
+                  <div className="mon-kpi-mounts">
+                    {mounts.map((mt) => (
+                      <div
+                        className="mon-kpi-mount"
+                        key={mt.mount}
+                        title={`${mt.mount} · ${mt.usedPercent}% · ${bytes(mt.usedKb * 1024)} / ${bytes(mt.totalKb * 1024)}`}
+                      >
+                        <div className="mon-kpi-mount-head">
+                          <span className="mono ellipsis">{mt.mount}</span>
+                          <span className="mono">{mt.usedPercent}%</span>
+                        </div>
+                        <div className="mon-bar mon-bar-sm">
+                          <span
+                            style={{
+                              width: `${Math.min(100, Math.max(0, mt.usedPercent))}%`,
+                              background: 'var(--ok)'
+                            }}
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <Sparkline data={k.history} color={kpiTone(k.key, k.value)} height={28} />
+                )}
+                {/* The memory card had a strip of unused height under its
+                    chart; these are the three numbers a memory question is
+                    usually about, rather than stretching the line to fill. */}
+                {k.key === 'ram' && host && (
+                  <div className="mon-kpi-extra mono">
+                    <span>
+                      {t('panel.monitor.availableShort')}{' '}
+                      {host.memAvailable == null ? '—' : bytes(host.memAvailable)}
+                    </span>
+                    {host.memCache != null && (
+                      <span>
+                        {t('panel.monitor.info.cache')} {bytes(host.memCache)}
+                      </span>
                     )}
-                    title={forecastSentence(t, 'diskPct', diskForecast)}
-                  >
-                    {forecastShort(t, 'diskPct', diskForecast)}
-                  </span>
+                    <span>
+                      {t('panel.monitor.swap')}{' '}
+                      {swapTotal > 0
+                        ? `${swapPct === null ? '—' : `${swapPct.toFixed(0)}%`}`
+                        : t('panel.monitor.swapNone')}
+                    </span>
+                  </div>
                 )}
               </div>
             ))}
-            <div className="mon-kpi">
+            <div className="mon-kpi" style={{ borderTopColor: 'var(--accent)' }}>
               <div className="mon-kpi-head">
                 <span>{t('panel.monitorStrip.network')}</span>
+                {host && (
+                  <span
+                    className="mon-kpi-head-detail mono"
+                    title={t('panel.monitor.totalTransferred', {
+                      rx: bytes(host.netRx),
+                      tx: bytes(host.netTx)
+                    })}
+                  >
+                    ↓{bytes(host.netRx)} ↑{bytes(host.netTx)}
+                  </span>
+                )}
+                <span className="spacer" />
               </div>
               <div className="mon-net-rates mono">
                 <span>↓ {rate(m?.rx ?? 0)}</span>
                 <span>↑ {rate(m?.tx ?? 0)}</span>
               </div>
-              {host && (
-                <span className="mon-kpi-detail mono">
-                  {t('panel.monitor.totalTransferred', {
-                    rx: bytes(host.netRx),
-                    tx: bytes(host.netTx)
-                  })}
-                </span>
-              )}
               <div className="mon-net-stack">
                 <Sparkline data={m?.rxHistory ?? []} color="var(--accent)" height={24} />
                 <Sparkline data={m?.txHistory ?? []} color="var(--warn)" height={24} />
@@ -763,133 +583,92 @@ export function MonitorPanel({ visible = true }: { visible?: boolean }): React.J
             </div>
           </div>
 
-          {host?.cpuCores && host.cpuCores.length > 0 && (
-            <div className="mon-cores-wrap">
-              <span className="mon-sub">{t('panel.monitor.perCore')}</span>
-              <div className="mon-cores">
-                {host.cpuCores.map((v, i) => (
-                  <button
-                    className={clsx('mon-core', coreSel === i && 'selected')}
-                    key={i}
-                    title={`CPU ${i} · ${v.toFixed(1)}%`}
-                    onClick={() => setCoreSel((cur) => (cur === i ? null : i))}
-                  >
-                    <span
-                      style={{
-                        height: `${Math.max(4, Math.min(100, v))}%`,
-                        background: tone(v)
-                      }}
-                    />
-                  </button>
-                ))}
-              </div>
-              {coreSel !== null && selectedCore && (
-                <div className="mon-core-detail">
-                  <span className="mon-sub mono">
-                    CPU {coreSel} · {host.cpuCores[coreSel]?.toFixed(1) ?? '—'}%
-                  </span>
-                  <Sparkline data={selectedCore} color={tone(host.cpuCores[coreSel] ?? 0)} height={22} />
-                </div>
-              )}
-            </div>
-          )}
-
-          {(splitChips.length > 0 || host?.procTotal != null || loadText !== '—' || m?.latencyMs != null) && (
-            <div className="mon-chips">
-              {loadText !== '—' && (
-                <span className="chip" title={t('panel.monitor.info.load')}>
-                  {t('panel.monitor.loadShort')} {loadText}
-                  {loadPerCore}
-                </span>
-              )}
-              {host?.procTotal != null && (
-                <span className="chip" title={t('panel.monitor.info.processes')}>
-                  {t('panel.monitor.processesShort', {
-                    running: host.procRunning ?? 0,
-                    total: host.procTotal
-                  })}
-                </span>
-              )}
-              {splitChips.map((c) => (
-                <span className="chip" key={c.key} style={{ color: c.tone }}>
-                  {c.label} {c.value?.toFixed(1)}%
-                </span>
-              ))}
-              {host?.diskReadBytes != null && (
-                <span className="chip" title={t('panel.monitor.diskIoHint')}>
-                  {t('panel.monitor.diskIo')} ↓ {rate(m?.diskRead ?? 0)} ↑ {rate(m?.diskWrite ?? 0)}
-                  {m ? ` · ${m.iops.toFixed(0)} IOPS · ${m.ioUtil.toFixed(0)}%` : ''}
-                </span>
-              )}
-              {host?.swapInPages != null && (
-                <span className="chip" title={t('panel.monitor.swapActivity')}>
-                  {t('panel.monitor.swapActivityShort', {
-                    in: (m?.swapIn ?? 0).toFixed(1),
-                    out: (m?.swapOut ?? 0).toFixed(1)
-                  })}
-                </span>
-              )}
-              {host?.tcpRetransSegs != null && (
-                <span className={clsx('chip', (m?.retransPct ?? 0) >= 1 && 'warn')} title={t('panel.monitor.retransHint')}>
-                  {t('panel.monitor.retrans', { pct: (m?.retransPct ?? 0).toFixed(2) })}
-                </span>
-              )}
-              {m?.latencyMs != null && (
-                <span className="chip" title={t('panel.monitor.latencyHint')}>
-                  {t('panel.monitor.latency', { ms: Math.round(m.latencyMs) })}
-                </span>
-              )}
-            </div>
-          )}
+          {/**
+           * Always drawn, and always the same height.
+           *
+           * These chips appear, disappear and re-wrap as readings arrive — a
+           * load average that crosses zero, a latency that is measured on one
+           * poll and not the next, a number that gains a digit. Letting the row
+           * size itself moved every card below it on each refresh, so it now
+           * owns a fixed two-row band and the readings move inside it instead
+           * of moving the dashboard.
+           */}
+          <div className="mon-chips">
+            {loadText !== '—' && (
+              <span className="chip" title={t('panel.monitor.info.load')}>
+                {t('panel.monitor.loadShort')} {loadText}
+                {loadPerCore}
+              </span>
+            )}
+            {host?.procTotal != null && (
+              <span className="chip" title={t('panel.monitor.info.processes')}>
+                {t('panel.monitor.processesShort', {
+                  running: host.procRunning ?? 0,
+                  total: host.procTotal
+                })}
+              </span>
+            )}
+            {splitChips.map((c) => (
+              <span className="chip" key={c.key} style={{ color: c.tone }}>
+                {c.label} {c.value?.toFixed(1)}%
+              </span>
+            ))}
+            {host?.diskReadBytes != null && (
+              <span className="chip" title={t('panel.monitor.diskIoHint')}>
+                {t('panel.monitor.diskIo')} ↓ {rate(m?.diskRead ?? 0)} ↑ {rate(m?.diskWrite ?? 0)}
+                {m ? ` · ${m.iops.toFixed(0)} IOPS · ${m.ioUtil.toFixed(0)}%` : ''}
+              </span>
+            )}
+            {host?.swapInPages != null && (
+              <span className="chip" title={t('panel.monitor.swapActivity')}>
+                {t('panel.monitor.swapActivityShort', {
+                  in: (m?.swapIn ?? 0).toFixed(1),
+                  out: (m?.swapOut ?? 0).toFixed(1)
+                })}
+              </span>
+            )}
+            {host?.tcpRetransSegs != null && (
+              <span className={clsx('chip', (m?.retransPct ?? 0) >= 1 && 'warn')} title={t('panel.monitor.retransHint')}>
+                {t('panel.monitor.retrans', { pct: (m?.retransPct ?? 0).toFixed(2) })}
+              </span>
+            )}
+            {m?.latencyMs != null && (
+              <span className="chip" title={t('panel.monitor.latencyHint')}>
+                {t('panel.monitor.latency', { ms: Math.round(m.latencyMs) })}
+              </span>
+            )}
+          </div>
+          </div>
         </section>
 
         <section className="rp-card mon-info">
           <h4>
             <Cpu size={13} /> {t('panel.monitor.systemInfo')}
           </h4>
-          <div className="info-grid">
-            {identityInfo.map(([k, v]) => (
-              <div className="info-item" key={k}>
-                <span className="k">{k}</span>
-                <span className="v selectable">{v}</span>
-              </div>
-            ))}
-          </div>
-          <div className="info-sections">
-            {(
-              [
-                ['memory', t('panel.monitor.infoGroup.memory'), memoryInfo],
-                ['disk', t('panel.monitor.infoGroup.disk'), diskInfo],
-                ['system', t('panel.monitor.infoGroup.system'), systemInfo]
-              ] as const
-            ).map(([key, title, rows]) => {
-              const shown = rows.filter(([, v]) => v !== '—')
-              if (shown.length === 0) return null
-              return (
-                <details className="info-fold" key={key}>
-                  <summary>
-                    <ChevronRight size={11} /> {title}
-                    <span className="mon-sub mono">{shown.length}</span>
-                  </summary>
-                  <div className="info-grid">
-                    {shown.map(([k, v]) => (
-                      <div className="info-item" key={k}>
-                        <span className="k">{k}</span>
-                        <span className="v selectable">{v}</span>
-                      </div>
-                    ))}
-                  </div>
-                </details>
-              )
-            })}
+          <div className="mon-card-scroll">
+            <table className="mon-info-table">
+              <tbody>
+                {infoRows.map(([k, v]) => (
+                  <tr key={k}>
+                    <th scope="row">{k}</th>
+                    <td className="selectable">{v}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         </section>
+
+        {/* Docker used to sit alone on the last row. It is the same kind of
+            inventory as the identity table, so it fills the half beside it. */}
+        <DockerPanel embedded visible={visible} />
 
         {mounts.length > 0 && (
           <section className="rp-card mon-filesystems">
             <h4>
               <HardDrive size={13} /> {t('panel.monitor.filesystems')}
               <span className="spacer" />
+              <span className="chip faint">{mounts.length}</span>
               <span className="segment">
                 {(['usage', 'mount'] as const).map((f) => (
                   <button
@@ -911,7 +690,7 @@ export function MonitorPanel({ visible = true }: { visible?: boolean }): React.J
                     </span>
                     <span className="chip faint">{mt.type}</span>
                     {mt.readOnly === true && (
-                      <span className="chip danger" title={t('panel.monitor.readOnlyHint')}>
+                      <span className="chip faint" title={t('panel.monitor.readOnlyHint')}>
                         {t('panel.monitor.readOnly')}
                       </span>
                     )}
@@ -940,7 +719,7 @@ export function MonitorPanel({ visible = true }: { visible?: boolean }): React.J
                       })}
                     </span>
                   )}
-                  {mt.mount === (host?.diskRoot ?? '/') && diskForecast && (
+                  {mt.mount === (host?.diskRoot ?? '/') && diskForecast?.ok && (
                     <span
                       className="mon-sub mono"
                       title={forecastSentence(t, 'diskPct', diskForecast)}
@@ -1090,6 +869,7 @@ export function MonitorPanel({ visible = true }: { visible?: boolean }): React.J
               </span>
             )}
           </h4>
+          <div className="mon-card-scroll">
           {net === null ? (
             <span className="faint rp-small">
               {real && visible ? t('panel.monitor.reading') : t('panel.monitor.notApplicable')}
@@ -1098,17 +878,28 @@ export function MonitorPanel({ visible = true }: { visible?: boolean }): React.J
             <span className="faint rp-small">{t('panel.monitor.readFailed', { error: net.error })}</span>
           ) : (
             <div className="col" style={{ gap: 8 }}>
-              {net.interfaces.map((iface) => (
-                <div className="col" key={iface.name} style={{ gap: 2 }}>
-                  <span className="mono">{iface.name}</span>
-                  {iface.addresses.map((a) => (
-                    <span key={`${a.family}-${a.address}`} className="mono faint rp-small selectable">
-                      {a.address}
-                      {a.prefix === null ? '' : `/${a.prefix}`}
-                    </span>
-                  ))}
-                </div>
-              ))}
+              {net.interfaces.map((iface) => {
+                const r = m?.ifaceRates[iface.name]
+                return (
+                  <div className="mon-iface" key={iface.name}>
+                    <div className="mon-iface-head">
+                      <span className="mono">{iface.name}</span>
+                      <span className="spacer" />
+                      {r && (
+                        <span className="mono mon-iface-rate">
+                          ↓ {rate(r.rx)} · ↑ {rate(r.tx)}
+                        </span>
+                      )}
+                    </div>
+                    {iface.addresses.map((a) => (
+                      <span key={`${a.family}-${a.address}`} className="mono faint rp-small selectable">
+                        {a.address}
+                        {a.prefix === null ? '' : `/${a.prefix}`}
+                      </span>
+                    ))}
+                  </div>
+                )
+              })}
               {net.dns.length > 0 && (
                 <div className="col" style={{ gap: 2 }}>
                   <span className="faint rp-small">DNS</span>
@@ -1135,6 +926,7 @@ export function MonitorPanel({ visible = true }: { visible?: boolean }): React.J
               )}
             </div>
           )}
+          </div>
         </section>
 
         <section className="rp-card mon-ports">
@@ -1223,50 +1015,66 @@ export function MonitorPanel({ visible = true }: { visible?: boolean }): React.J
           )}
         </section>
 
-        {/* Hardware the poll has no business carrying: temperatures, GPUs,
-            RAID, ZFS and SMART. Empty is the ordinary answer on a VM. */}
-        <section className="rp-card mon-hardware">
+        {/* The process table used to be a top-level view of its own, labelled
+            "Memory" because it opens sorted by resident size. It is memory
+            detail for the host in front of you, so it lives in the monitor,
+            behind a summary of the same memory its default sort is about. */}
+        <section className="rp-card mon-processes">
           <h4>
-            <Thermometer size={13} /> {t('panel.monitor.hardware')}
-          </h4>
-          {hw === null ? (
-            <span className="faint rp-small">
-              {real && visible ? t('panel.monitor.reading') : t('panel.monitor.notApplicable')}
-            </span>
-          ) : 'error' in hw ? (
-            <span className="faint rp-small">{t('panel.monitor.readFailed', { error: hw.error })}</span>
-          ) : (
-            <HardwareView hw={hw} />
-          )}
-        </section>
-
-        {/* Who is spending the CPU, without leaving the monitor for the
-            Processes view. Ten-second reads, capped at five rows a side. */}
-        <section className="rp-card mon-top">
-          <h4>
-            <Gauge size={13} /> {t('panel.monitor.topProcesses')}
+            <MemoryStick size={13} /> {t('panel.monitorStrip.memory')}
             <span className="spacer" />
-            {procs !== null && (
+            {host && (
               <span className="mon-kpi-detail mono">
-                {t('panel.monitor.procOf', { shown: Math.min(procs.total, 2000), total: procs.total })}
+                {t('panel.monitor.usedOf', {
+                  used: bytes(host.memUsed),
+                  total: bytes(host.memTotal)
+                })}
+                {host.memPct === null ? '' : ` · ${host.memPct.toFixed(0)}%`}
               </span>
             )}
           </h4>
-          {procs === null ? (
-            <span className="faint rp-small">
-              {real && visible ? t('panel.monitor.reading') : t('panel.monitor.notApplicable')}
-            </span>
-          ) : (
-            <div className="mon-top-grid">
-              <TopList title={t('panel.monitor.topCpu')} rows={topCpu} metric="cpu" />
-              <TopList title={t('panel.monitor.topMem')} rows={topMem} metric="mem" />
+          {host && (
+            <div className="mon-mem-summary">
+              <div className="mon-bar">
+                <span
+                  style={{
+                    width: `${Math.min(100, Math.max(0, ramVal))}%`,
+                    background: tone(ramVal)
+                  }}
+                />
+              </div>
+              <div className="mon-chips">
+                {host.memCache !== null && (
+                  <span className="chip">
+                    {t('panel.monitor.info.cache')} {bytes(host.memCache)}
+                  </span>
+                )}
+                <span className="chip">
+                  {t('panel.monitor.info.swap')}{' '}
+                  {swapTotal > 0
+                    ? `${bytes(swapUsed)} / ${bytes(swapTotal)}`
+                    : t('panel.monitor.swapNone')}
+                </span>
+                {m && m.swapIn + m.swapOut > 0.05 && (
+                  <span className="chip warn">
+                    {t('panel.monitor.swapActivityShort', {
+                      in: m.swapIn.toFixed(1),
+                      out: m.swapOut.toFixed(1)
+                    })}
+                  </span>
+                )}
+                {host.oomKills != null && (
+                  <span className={clsx('chip', host.oomKills > 0 && 'danger')}>
+                    {t('panel.monitor.info.oomKills')} {host.oomKills}
+                  </span>
+                )}
+              </div>
             </div>
           )}
+          <div className="mon-process-table">
+            <ProcessPanel visible={visible} embedded />
+          </div>
         </section>
-
-        {/* Containers used to have a tab of their own. They are part of what
-            this host is doing, so they live on the same dashboard, last. */}
-        <DockerPanel embedded visible={visible} />
         </div>
       </div>
     </div>
@@ -1309,131 +1117,3 @@ function UnitDetailView({
   )
 }
 
-function HardwareView({ hw }: { hw: HardwareInfo }): React.JSX.Element {
-  const t = useT()
-  const nothing =
-    hw.thermal.length === 0 &&
-    hw.gpus.length === 0 &&
-    hw.raid.length === 0 &&
-    hw.zpools.length === 0 &&
-    hw.smart.length === 0
-  if (nothing) {
-    return <span className="faint rp-small">{t('panel.monitor.hardwareNone')}</span>
-  }
-  return (
-    <div className="col mon-hw" style={{ gap: 8 }}>
-      {hw.thermal.length > 0 && (
-        <div className="mon-hw-row">
-          <span className="mon-sub">{t('panel.monitor.hw.thermal')}</span>
-          <div className="mon-hw-values">
-            {hw.thermal.slice(0, 8).map((r) => (
-              <span key={r.label} className={clsx('chip', r.celsius >= 90 && 'danger', r.celsius >= 80 && 'warn')}>
-                {r.label} {r.celsius.toFixed(0)}°C
-              </span>
-            ))}
-          </div>
-        </div>
-      )}
-      {hw.gpus.length > 0 && (
-        <div className="mon-hw-row">
-          <span className="mon-sub">{t('panel.monitor.hw.gpu')}</span>
-          <div className="mon-hw-values">
-            {hw.gpus.map((g, i) => (
-              <span className="chip" key={`${g.name}-${i}`}>
-                {g.name}
-                {g.utilPct !== null ? ` · ${g.utilPct}%` : ''}
-                {g.tempC !== null ? ` · ${g.tempC}°C` : ''}
-                {g.memUsedMb !== null && g.memTotalMb !== null
-                  ? ` · ${Math.round(g.memUsedMb / 1024)}/${Math.round(g.memTotalMb / 1024)} GiB`
-                  : ''}
-              </span>
-            ))}
-          </div>
-        </div>
-      )}
-      {hw.raid.length > 0 && (
-        <div className="mon-hw-row">
-          <span className="mon-sub">{t('panel.monitor.hw.raid')}</span>
-          <div className="mon-hw-values">
-            {hw.raid.map((a) => (
-              <span key={a.name} className={clsx('chip', !/^active$/i.test(a.state) && 'danger')}>
-                {a.name} {a.level} {a.state} <span className="mono">{a.detail}</span>
-              </span>
-            ))}
-          </div>
-        </div>
-      )}
-      {hw.zpools.length > 0 && (
-        <div className="mon-hw-row">
-          <span className="mon-sub">{t('panel.monitor.hw.zfs')}</span>
-          <div className="mon-hw-values">
-            {hw.zpools.map((z) => (
-              <span key={z.name} className={clsx('chip', !/^ONLINE$/i.test(z.health) && 'danger')}>
-                {z.name} {z.size} · {z.alloc} · {z.capPct === null ? '—' : `${z.capPct}%`} · {z.health}
-              </span>
-            ))}
-          </div>
-        </div>
-      )}
-      {hw.smart.length > 0 && (
-        <div className="mon-hw-row">
-          <span className="mon-sub">{t('panel.monitor.hw.smart')}</span>
-          <div className="mon-hw-values">
-            {hw.smart.map((d) => (
-              <span key={d.device} className={clsx('chip', d.passed === false && 'danger', d.passed === true && 'ok')}>
-                {d.device}
-                {d.model ? ` ${d.model}` : ''}
-                {d.tempC !== null ? ` ${d.tempC}°C` : ''}
-                {d.passed === false ? ` · ${t('panel.monitor.hw.failing')}` : ''}
-                {d.passed === true ? ` · ${t('panel.monitor.hw.passed')}` : ''}
-              </span>
-            ))}
-          </div>
-        </div>
-      )}
-      {hw.probed.smart === false && (
-        <span className="faint rp-small">{t('panel.monitor.hw.noSmart')}</span>
-      )}
-    </div>
-  )
-}
-
-function TopList({
-  title,
-  rows,
-  metric
-}: {
-  title: string
-  rows: RemoteProcessesInfo['processes']
-  metric: 'cpu' | 'mem'
-}): React.JSX.Element {
-  // Bars are relative to the leader in this list, not to 100%: the question is
-  // "who is spending it", and on a host where the answer is 4% every bar being
-  // a sliver would read as "nothing to see" rather than as a ranking.
-  const peak = Math.max(0.01, ...rows.map((p) => (metric === 'cpu' ? p.cpu : p.mem)))
-  return (
-    <div className="mon-top-list">
-      <span className="mon-sub">{title}</span>
-      {rows.map((p) => {
-        const value = metric === 'cpu' ? p.cpu : p.mem
-        return (
-          <div
-            className="mon-top-row mono"
-            key={p.pid}
-            style={{
-              background: `linear-gradient(to right, var(--accent-soft) ${Math.max(2, (value / peak) * 100).toFixed(1)}%, transparent ${Math.max(2, (value / peak) * 100).toFixed(1)}%)`
-            }}
-          >
-            <span className="faint" style={{ minWidth: 48 }}>{p.pid}</span>
-            <span className="ellipsis" style={{ flex: 1 }} title={p.command}>
-              {p.command}
-            </span>
-            <span className="mon-top-value">
-              {metric === 'cpu' ? `${p.cpu.toFixed(1)}%` : `${p.mem.toFixed(1)}%`}
-            </span>
-          </div>
-        )
-      })}
-    </div>
-  )
-}

@@ -346,6 +346,52 @@ export interface HostMetrics {
   cpuStealPct?: number | null
   netRx: number // cumulative bytes
   netTx: number
+  /**
+   * Cumulative block-I/O counters across the host's PHYSICAL devices, in bytes
+   * for the first two and raw units for the rest.
+   *
+   * Rates are derived by the consumer from two samples, the same way netRx and
+   * netTx rates are, so the poll stays one stateless exec. Summing only
+   * physical devices is the same rule `sumNetwork` uses: a write on a stacked
+   * dm/md device is already counted again on the disk underneath it.
+   *
+   * Optional and nullable: absent on a sample from an older build and null on
+   * a host with no /proc/diskstats, which is "not measured" rather than "idle".
+   */
+  diskReadBytes?: number | null
+  diskWriteBytes?: number | null
+  /** Completed read+write operations, for an IOPS rate. */
+  diskIos?: number | null
+  /** Milliseconds spent doing I/O, for a utilisation rate. */
+  diskIoMs?: number | null
+  /**
+   * Cumulative pages swapped in and out since boot.
+   *
+   * Swap USAGE is a level and says nothing about pressure: a host holding
+   * 40% of swap that has not paged in days is fine, and one paging constantly
+   * at 5% is not. These two counters are the difference.
+   */
+  swapInPages?: number | null
+  swapOutPages?: number | null
+  /**
+   * Cumulative receive/transmit errors and drops, summed over the same
+   * interfaces `netRx`/`netTx` count.
+   *
+   * Bandwidth alone cannot report a link that is up but losing packets, which
+   * is the ordinary shape of a bad SFP, a duplex mismatch or a saturated NIC.
+   */
+  netErrs?: number | null
+  netDrops?: number | null
+  /** Cumulative TCP segments sent and retransmitted, from /proc/net/snmp. */
+  tcpOutSegs?: number | null
+  tcpRetransSegs?: number | null
+  /**
+   * Cumulative OOM kills since boot, from /proc/vmstat.
+   *
+   * A count is not an incident: the delta while the panel is open is, and so
+   * is a non-zero count on a host whose uptime says it happened recently.
+   */
+  oomKills?: number | null
   uptime: number // seconds
   hostname: string
   kernel: string
@@ -396,6 +442,15 @@ export interface MetricsResult {
   ok: boolean
   error?: string
   data?: HostMetrics
+  /**
+   * Milliseconds the sampler's exec took, for the connection-quality readout.
+   *
+   * Measured around the probe rather than by a separate ping: the number then
+   * describes the path this app is actually using, and no extra traffic is
+   * spent to produce it. Absent on a cache hit and on the local collector,
+   * where "round trip over SSH" is not a meaningful quantity.
+   */
+  rttMs?: number
 }
 
 /**

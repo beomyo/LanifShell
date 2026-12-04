@@ -83,6 +83,15 @@ export interface DiskMount {
   usedPercent: number
   inodesTotal: number | null
   inodesUsedPercent: number | null
+  /**
+   * Whether the kernel currently has this filesystem mounted read-only.
+   *
+   * Undefined when /proc/mounts was not read — not "false". A filesystem that
+   * was remounted `ro` after an I/O error still has a healthy-looking `df`
+   * line; without this flag the only clue is the application failing to
+   * write, which is a much later and less specific symptom.
+   */
+  readOnly?: boolean
 }
 
 interface Row {

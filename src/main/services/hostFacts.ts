@@ -31,6 +31,12 @@ import {
   type RemoteProcessesInfo
 } from '../../shared/remoteProcesses'
 import { SYSINFO_CMD, parseSysInfo, type SysInfo } from '../../shared/sysinfo'
+import { HARDWARE_CMD, parseHardware, type HardwareInfo } from '../../shared/hardware'
+import {
+  buildUnitDetailCommand,
+  parseUnitDetail,
+  type UnitDetail
+} from '../../shared/unitDetail'
 import {
   buildSecurityListCommand,
   parseSecurityListOutput,
@@ -258,6 +264,48 @@ export class HostFactsReader {
       }
       const merged = (r.stderr ?? '') === '' ? (r.stdout ?? '') : `${r.stdout ?? ''}\n${r.stderr}`
       return parseSysInfo(merged)
+    } catch (e) {
+      return { error: e instanceof Error ? e.message : String(e) }
+    }
+  }
+
+  /**
+   * Temperatures, GPUs, RAID, ZFS and disk health.
+   *
+   * Asked for when the monitor opens. Absent tools contribute nothing rather
+   * than an error: a virtual machine with no sensors is the ordinary case, not
+   * a failed read.
+   */
+  async hardware(cfg: unknown): Promise<HardwareInfo | { error: string }> {
+    try {
+      const r = await this.deps.exec(cfg, HARDWARE_CMD, HOST_FACTS_TIMEOUT_MS)
+      // A transport failure is the one answer that is not "this host has no
+      // hardware to report", so it is kept as an error.
+      if (!r.ok && (r.stdout ?? '') === '') {
+        return { error: r.error ?? 'could not reach the server' }
+      }
+      const merged = (r.stderr ?? '') === '' ? (r.stdout ?? '') : `${r.stdout ?? ''}\n${r.stderr}`
+      return parseHardware(merged)
+    } catch (e) {
+      return { error: e instanceof Error ? e.message : String(e) }
+    }
+  }
+
+  /**
+   * One unit's restarts, start time, memory and journal tail.
+   *
+   * The name is validated in the shared builder before it becomes a command.
+   */
+  async unitDetail(cfg: unknown, unit: string): Promise<UnitDetail | { error: string }> {
+    const command = buildUnitDetailCommand(unit)
+    if (!command) return { error: 'that is not a systemd unit name' }
+    try {
+      const r = await this.deps.exec(cfg, command, 20_000)
+      if (!r.ok && (r.stdout ?? '') === '') {
+        return { error: r.error ?? 'could not reach the server' }
+      }
+      const merged = (r.stderr ?? '') === '' ? (r.stdout ?? '') : `${r.stdout ?? ''}\n${r.stderr}`
+      return parseUnitDetail(merged, unit)
     } catch (e) {
       return { error: e instanceof Error ? e.message : String(e) }
     }

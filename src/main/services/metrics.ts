@@ -107,6 +107,28 @@ const script = (withSleep: boolean): string => [
   // and would otherwise be counted twice.
   'echo __PHYS__',
   'for i in /sys/class/net/*; do [ -e "$i/device" ] && basename "$i"; done 2>/dev/null',
+  // Block devices and their I/O counters. The physical-device filter is the
+  // network one applied to disks: a write on dm-0 or md0 is counted again on
+  // the disk underneath, and summing every row would report it twice. When
+  // /sys/block/*/device names nothing (a container), sumNetwork's fallback
+  // rule applies and every non-loop device counts.
+  'echo __BLOCKPHYS__',
+  'for b in /sys/block/*; do [ -e "$b/device" ] && basename "$b"; done 2>/dev/null',
+  'echo __DISKSTATS__',
+  'cat /proc/diskstats 2>/dev/null',
+  // Swap ACTIVITY beside swap usage. See HostMetrics.swapInPages.
+  'echo __VMSTAT__',
+  "grep -E '^(pswpin|pswpout|oom_kill) ' /proc/vmstat 2>/dev/null",
+  // Read-only flags. `df` says nothing about them, and a filesystem remounted
+  // ro after an I/O error is an outage `df` reports as perfectly healthy.
+  'echo __MOUNTRO__',
+  "awk 'NF>=4 {print $2, $4}' /proc/mounts 2>/dev/null",
+  // TCP retransmissions. Bandwidth and listener tables cannot see a link that
+  // is carrying traffic and losing it.
+  `echo __TCPSNMP__`,
+  // Only the two `Tcp:` lines. The whole file also carries TcpExt, Udp and
+  // every extension counter — tens of kilobytes per poll for two numbers.
+  'grep \'^Tcp:\' /proc/net/snmp 2>/dev/null',
   'echo __UP__',
   'head -1 /proc/uptime',
   'echo __HOST__',
@@ -365,10 +387,12 @@ export function cpuSplit(
 export function sumNetwork(
   netLines: string[],
   physLines: string[]
-): { netRx: number; netTx: number } {
+): { netRx: number; netTx: number; netErrs: number; netDrops: number } {
   const physical = new Set(physLines.map((l) => l.trim()).filter(Boolean))
   let netRx = 0
   let netTx = 0
+  let netErrs = 0
+  let netDrops = 0
   for (const l of netLines) {
     const idx = l.indexOf(':')
     if (idx === -1) continue
@@ -376,12 +400,112 @@ export function sumNetwork(
     if (iface === 'lo') continue
     if (physical.size > 0 && !physical.has(iface)) continue
     // /proc/net/dev: eight receive columns, then eight transmit ones, so
-    // transmitted bytes is index 8.
+    // transmitted bytes is index 8, receive errors and drops are 2 and 3, and
+    // their transmit twins are 10 and 11.
     const cols = l.slice(idx + 1).trim().split(/\s+/).map(Number)
     netRx += cols[0] || 0
     netTx += cols[8] || 0
+    netErrs += (cols[2] || 0) + (cols[10] || 0)
+    netDrops += (cols[3] || 0) + (cols[11] || 0)
   }
-  return { netRx, netTx }
+  return { netRx, netTx, netErrs, netDrops }
+}
+
+/**
+ * Block-device I/O, summed over physical devices only.
+ *
+ * /proc/diskstats columns used here (1-indexed): 3 device, 4 reads completed,
+ * 6 sectors read, 8 writes completed, 10 sectors written, 13 ms spent doing
+ * I/O. A sector is always 512 bytes in this file, whatever the device's
+ * logical block size, because that is the unit the kernel counts in.
+ *
+ * `physLines` is empty on a host whose sysfs we could not read and in a
+ * container; then every non-loop, non-ram device counts, the same fallback
+ * sumNetwork uses. Partitions are still excluded by their own name only when
+ * sysfs named the whole disk, which is exactly the case where adding them
+ * would double-count.
+ */
+export function sumDiskIo(
+  statLines: string[],
+  physLines: string[]
+): { diskReadBytes: number; diskWriteBytes: number; diskIos: number; diskIoMs: number } {
+  const physical = new Set(physLines.map((l) => l.trim()).filter(Boolean))
+  let diskReadBytes = 0
+  let diskWriteBytes = 0
+  let diskIos = 0
+  let diskIoMs = 0
+  for (const line of statLines) {
+    const c = line.trim().split(/\s+/)
+    if (c.length < 14) continue
+    const name = c[2]
+    if (!name) continue
+    if (/^(loop|ram|zram)/.test(name)) continue
+    if (physical.size > 0 && !physical.has(name)) continue
+    diskReadBytes += (Number(c[5]) || 0) * 512
+    diskWriteBytes += (Number(c[9]) || 0) * 512
+    diskIos += (Number(c[3]) || 0) + (Number(c[7]) || 0)
+    diskIoMs += Number(c[12]) || 0
+  }
+  return { diskReadBytes, diskWriteBytes, diskIos, diskIoMs }
+}
+
+/**
+ * The three /proc/vmstat counters worth having.
+ *
+ * Null when the section is absent, not zero: a host without /proc mounted is
+ * not a host that has never swapped or never killed a process.
+ */
+export function parseVmstat(lines: string[]): {
+  swapInPages: number | null
+  swapOutPages: number | null
+  oomKills: number | null
+} {
+  const kv = new Map<string, number>()
+  for (const line of lines) {
+    const m = /^(\w+)\s+(\d+)$/.exec(line.trim())
+    if (m) kv.set(m[1], Number(m[2]))
+  }
+  const at = (key: string): number | null => kv.get(key) ?? null
+  return {
+    swapInPages: at('pswpin'),
+    swapOutPages: at('pswpout'),
+    oomKills: at('oom_kill')
+  }
+}
+
+/** Mount points the kernel currently has read-only, from /proc/mounts. */
+export function parseReadOnlyMounts(lines: string[]): Set<string> {
+  const out = new Set<string>()
+  for (const line of lines) {
+    const [mount, options] = line.trim().split(/\s+/)
+    if (!mount || !options) continue
+    if (options.split(',').includes('ro')) out.add(mount)
+  }
+  return out
+}
+
+/**
+ * TCP segments sent and retransmitted, from /proc/net/snmp.
+ *
+ * Two consecutive `Tcp:` lines: a header naming the fields, then values in the
+ * same order. Read by NAME rather than by position, because the kernel has
+ * added fields to this line before and a fixed index would silently start
+ * reporting the wrong counter.
+ */
+export function parseTcpSnmp(
+  lines: string[]
+): { tcpOutSegs: number | null; tcpRetransSegs: number | null } {
+  const tcp = lines.filter((l) => /^Tcp:/.test(l.trim()))
+  if (tcp.length < 2) return { tcpOutSegs: null, tcpRetransSegs: null }
+  const keys = tcp[0].trim().split(/\s+/).slice(1)
+  const values = tcp[1].trim().split(/\s+/).slice(1)
+  const value = (key: string): number | null => {
+    const i = keys.indexOf(key)
+    if (i === -1) return null
+    const n = Number(values[i])
+    return Number.isFinite(n) ? n : null
+  }
+  return { tcpOutSegs: value('OutSegs'), tcpRetransSegs: value('RetransSegs') }
 }
 
 // `prev` is the snapshot from this key's previous poll; the returned `snap` is
@@ -543,6 +667,10 @@ function parse(
   const mounts = parseMounts(
     section(text, 'MOUNTS').join('\n'),
     section(text, 'MOUNTINODES').join('\n')
+  ).map((m) =>
+    // The flag is only set when /proc/mounts answered. Absent stays absent:
+    // "we did not look" must not read as "mounted read-write".
+    mountRoLines.length === 0 ? m : { ...m, readOnly: readOnlyMounts.has(m.mount) }
   )
 
   // /proc/loadavg: "0.15 0.10 0.09 1/234 5678".
@@ -564,7 +692,13 @@ function parse(
   const procRunning = queue ? Number(queue[1]) : null
   const procTotal = queue ? Number(queue[2]) : null
 
-  const { netRx, netTx } = sumNetwork(section(text, 'NET'), section(text, 'PHYS'))
+  const { netRx, netTx, netErrs, netDrops } = sumNetwork(section(text, 'NET'), section(text, 'PHYS'))
+  const hasDiskStats = section(text, 'DISKSTATS').length > 0
+  const io = sumDiskIo(section(text, 'DISKSTATS'), section(text, 'BLOCKPHYS'))
+  const vm = parseVmstat(section(text, 'VMSTAT'))
+  const tcp = parseTcpSnmp(section(text, 'TCPSNMP'))
+  const mountRoLines = section(text, 'MOUNTRO')
+  const readOnlyMounts = parseReadOnlyMounts(mountRoLines)
 
   const uptime = parseFloat(section(text, 'UP')[0] ?? '0') || 0
   const hostname = section(text, 'HOST')[0] ?? ''
@@ -617,6 +751,20 @@ function parse(
     procTotal,
     netRx,
     netTx,
+    netErrs: section(text, 'NET').length === 0 ? null : netErrs,
+    netDrops: section(text, 'NET').length === 0 ? null : netDrops,
+    // Absent section is "not measured"; a present section with zero is a real
+    // zero, which is what a healthy disk and a host that has never swapped
+    // both report.
+    diskReadBytes: hasDiskStats ? io.diskReadBytes : null,
+    diskWriteBytes: hasDiskStats ? io.diskWriteBytes : null,
+    diskIos: hasDiskStats ? io.diskIos : null,
+    diskIoMs: hasDiskStats ? io.diskIoMs : null,
+    swapInPages: vm.swapInPages,
+    swapOutPages: vm.swapOutPages,
+    oomKills: vm.oomKills,
+    tcpOutSegs: tcp.tcpOutSegs,
+    tcpRetransSegs: tcp.tcpRetransSegs,
     uptime,
     hostname,
     kernel,
@@ -660,7 +808,12 @@ async function sample(key: string, cfg: SshConnectConfig, allowPrompt = true): P
   try {
     const client = await ensure(key, cfg, allowPrompt)
     const prev = cpuState.get(key) ?? null
+    const startedAt = Date.now()
     const out = await exec(client, prev ? CMD : CMD_FIRST)
+    // How long the collector's own round trip took. The panel shows it as the
+    // connection's latency: it is measured on the path this app is actually
+    // using and costs no extra traffic.
+    const rttMs = Date.now() - startedAt
     const now = Date.now()
     const { data, snap } = parse(out, prev, now)
     /**
@@ -679,7 +832,7 @@ async function sample(key: string, cfg: SshConnectConfig, allowPrompt = true): P
         prev !== null && prev.at !== undefined && now - prev.at < MIN_CPU_WINDOW_MS
       if (!keep) cpuState.set(key, snap)
     }
-    const result: MetricsResult = { ok: true, data }
+    const result: MetricsResult = { ok: true, data, rttMs }
     recent.set(key, { at: Date.now(), result })
     return result
   } catch (err) {

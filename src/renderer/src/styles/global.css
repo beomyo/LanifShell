@@ -6658,10 +6658,13 @@ body:has(.palette-scrim) .toasts:not(.in-slot) {
   grid-template-areas:
     'overview'
     'info'
+    'capacity'
     'files'
     'services'
     'network'
     'ports'
+    'hardware'
+    'top'
     'docker';
   align-items: start;
   gap: 10px;
@@ -6676,6 +6679,15 @@ body:has(.palette-scrim) .toasts:not(.in-slot) {
 }
 .mon-info {
   grid-area: info;
+}
+.mon-capacity {
+  grid-area: capacity;
+}
+.mon-hardware {
+  grid-area: hardware;
+}
+.mon-top {
+  grid-area: top;
 }
 /* The identity card carries more fields than any other, so it gets a denser
    grid than the shared default: at half a dashboard width this is three or
@@ -6719,9 +6731,11 @@ body:has(.palette-scrim) .toasts:not(.in-slot) {
     grid-template-areas:
       'overview overview overview overview overview overview overview overview overview overview overview overview'
       'info info info info info info info info info info info info'
+      'capacity capacity capacity capacity capacity capacity capacity capacity capacity capacity capacity capacity'
       'files files files files files files network network network network network network'
       'services services services services services services services services services services services services'
       'ports ports ports ports ports ports ports ports ports ports ports ports'
+      'hardware hardware hardware hardware hardware hardware top top top top top top'
       'docker docker docker docker docker docker docker docker docker docker docker docker';
   }
 }
@@ -6730,8 +6744,10 @@ body:has(.palette-scrim) .toasts:not(.in-slot) {
     grid-template-areas:
       'overview overview overview overview overview overview overview overview overview overview overview overview'
       'info info info info info info info info info info info info'
+      'capacity capacity capacity capacity capacity capacity capacity capacity capacity capacity capacity capacity'
       'files files files files files files network network network network network network'
       'services services services services services services ports ports ports ports ports ports'
+      'hardware hardware hardware hardware hardware hardware top top top top top top'
       'docker docker docker docker docker docker docker docker docker docker docker docker';
   }
 }
@@ -7038,6 +7054,225 @@ body:has(.palette-scrim) .toasts:not(.in-slot) {
   height: 24px;
   padding: 0 6px;
   font-size: var(--fs-xs);
+}
+
+/* ---- Monitor panel: capacity, hardware, process and detail additions ---- */
+.mon-trend {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.mon-trend-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  font-size: var(--fs-xs);
+}
+.mon-trend-label {
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mon-trend-head b {
+  font-size: var(--fs-sm);
+  font-weight: 650;
+}
+.mon-trend .trend-chart {
+  width: 100%;
+}
+.trend-empty {
+  width: 100%;
+  border-radius: 3px;
+  background: var(--bg-hover);
+  opacity: 0.4;
+}
+.mon-capacity-note {
+  display: block;
+  margin-top: 8px;
+  line-height: 1.35;
+}
+/* Receive above transmit, so the two rates are one card's shape rather than
+   two bars competing for the same baseline. */
+.mon-net-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.mon-net-health {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: var(--fs-xs);
+}
+/* Core bars are buttons now: the click selects one core and shows its history
+   under the row. Reset the UA button chrome rather than inheriting it. */
+button.mon-core {
+  padding: 0;
+  background: var(--bg-hover);
+  border: 0;
+  border-radius: 2px;
+  cursor: pointer;
+}
+button.mon-core:hover {
+  background: var(--bg-active);
+}
+button.mon-core.selected {
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
+}
+.mon-core-detail {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.mon-core-detail .spark {
+  flex: 1;
+  min-width: 0;
+}
+.mon-svc {
+  width: 100%;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  background: none;
+  border: 0;
+  border-left: 2px solid transparent;
+  cursor: pointer;
+}
+.mon-svc.open {
+  background: var(--bg-hover);
+}
+.mon-svc-chevron {
+  flex: none;
+  color: var(--text-faint);
+  transition: transform 0.12s ease;
+}
+.mon-svc-chevron.open {
+  transform: rotate(90deg);
+}
+.mon-unit-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px 6px 6px 14px;
+  border-left: 2px solid var(--border-subtle);
+  font-size: var(--fs-xs);
+}
+.mon-unit-journal {
+  max-height: 140px;
+  margin: 0;
+  padding: 5px 7px;
+  overflow: auto;
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+  white-space: pre-wrap;
+  word-break: break-word;
+  background: var(--bg-panel);
+  border-radius: 4px;
+}
+.mon-hw {
+  min-width: 0;
+}
+.mon-hw-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.mon-hw-values {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.mon-hw-values .chip {
+  font-size: var(--fs-xs);
+  max-width: 100%;
+}
+.mon-top-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+}
+.mon-top-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.mon-top-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: var(--fs-xs);
+}
+.mon-top-value {
+  flex: none;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.new-port {
+  background: var(--warn-soft);
+  border-radius: 3px;
+}
+.chip-with-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.chip-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  padding: 0;
+  color: inherit;
+  background: none;
+  border: 0;
+  border-radius: 3px;
+  opacity: 0.65;
+  cursor: pointer;
+}
+.chip-action:hover {
+  background: var(--bg-active);
+  opacity: 1;
+}
+.warn-text {
+  color: var(--warn);
+}
+.info-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-subtle);
+}
+.info-fold > summary {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 0;
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  cursor: pointer;
+  list-style: none;
+}
+.info-fold > summary::-webkit-details-marker {
+  display: none;
+}
+.info-fold[open] > summary > svg {
+  transform: rotate(90deg);
+}
+.info-fold > summary > svg {
+  transition: transform 0.12s ease;
 }
 
 /* ===================== Sidebar host summary ===================== */

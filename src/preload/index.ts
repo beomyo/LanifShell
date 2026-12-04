@@ -169,6 +169,8 @@ import type { ListeningPortsInfo } from '../shared/listeningPorts'
 import type { RemoteProcessesInfo } from '../shared/remoteProcesses'
 import type { DiskUsageListing, DiskUsageMeasure } from '../shared/diskUsage'
 import type { SysInfo } from '../shared/sysinfo'
+import type { HardwareInfo } from '../shared/hardware'
+import type { UnitDetail } from '../shared/unitDetail'
 import type { RdpDesktopSize, RdpTicketResult } from '../shared/rdp'
 import type { TunnelConfig, TunnelResult, TunnelSshConfig, TunnelStatus } from '../shared/tunnel'
 import type { VaultIndexResult } from '../shared/vaultIndex'
@@ -1576,6 +1578,12 @@ const api = {
     /** Distribution, kernel, CPU, memory and uptime. */
     sysinfo: (cfg: OnDemandTarget): Promise<SysInfo | { error: string }> =>
       ipcRenderer.invoke('fleet:sysinfo', cfg),
+    /** Temperatures, GPUs, RAID, ZFS and disk health. Asked for on open. */
+    hardware: (cfg: OnDemandTarget): Promise<HardwareInfo | { error: string }> =>
+      ipcRenderer.invoke('fleet:hardware', cfg),
+    /** One unit's restarts, start time, memory and journal tail. */
+    unitDetail: (cfg: OnDemandTarget, unit: string): Promise<UnitDetail | { error: string }> =>
+      ipcRenderer.invoke('fleet:unit-detail', cfg, unit),
     /** One timer and the service it activates. Both, because a timer that fires
      *  into a failing service looks healthy from the timer alone. */
     timer: (

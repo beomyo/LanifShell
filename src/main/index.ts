@@ -2442,6 +2442,15 @@ ipcMain.handle('fleet:kill-process', (_e, cfg: unknown, pid: unknown, force: unk
 ipcMain.handle('fleet:sysinfo', (_e, cfg: unknown) =>
   hostFactsReader.sysinfo(onDemandTarget(cfg))
 )
+// Temperatures, GPUs, RAID, ZFS and disk health. On demand for the same
+// reason: none of it belongs on a two-second poll, and most hosts have none.
+ipcMain.handle('fleet:hardware', (_e, cfg: unknown) =>
+  hostFactsReader.hardware(onDemandTarget(cfg))
+)
+// One unit's detail and journal tail, asked for when a row is opened.
+ipcMain.handle('fleet:unit-detail', (_e, cfg: unknown, unit: unknown) =>
+  hostFactsReader.unitDetail(onDemandTarget(cfg), typeof unit === 'string' ? unit : '')
+)
 
 /**
  * ping and traceroute, run from a chosen target.

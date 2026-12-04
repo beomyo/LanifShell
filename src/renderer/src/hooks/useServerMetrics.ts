@@ -17,9 +17,57 @@ export interface LiveMetrics {
   diskHistory: number[]
   rxHistory: number[]
   txHistory: number[]
+  /**
+   * Per-core history, one 40-point array per core.
+   *
+   * Kept beside the aggregate so the monitor can answer "is this host busy or
+   * is one core pinned" over time rather than in the latest sample only.
+   * Empty until the first sample that carried per-core readings.
+   */
+  coreHistory: number[][]
+  /** Block I/O rates, derived from the same two samples as rx/tx. */
+  diskRead: number
+  diskWrite: number
+  iops: number
+  /** Percentage of wall time at least one I/O was in flight. */
+  ioUtil: number
+  /** Swap pages in/out per second. */
+  swapIn: number
+  swapOut: number
+  /** Receive+transmit errors and drops per second. */
+  netErrs: number
+  netDrops: number
+  /** Percentage of transmitted TCP segments that were retransmitted. */
+  retransPct: number
+  /** The collector's own round trip, milliseconds. Null on a cache hit. */
+  latencyMs: number | null
+  /** Last detected reboot, epoch ms. Set when uptime went backwards. */
+  rebootAt: number | null
+  /** New OOM kills observed while this hook was running. */
+  oomKills: number
+  /** When the most recent of those was observed, epoch ms. */
+  oomAt: number | null
   host: HostMetrics | null
   error: string | null
   loading: boolean
+}
+
+interface CounterSnapshot {
+  rx: number
+  tx: number
+  errs: number
+  drops: number
+  read: number
+  write: number
+  ios: number
+  ioMs: number
+  swapIn: number
+  swapOut: number
+  tcpOut: number
+  tcpRetrans: number
+  uptime: number
+  oom: number
+  t: number
 }
 
 const LEN = 40
@@ -49,6 +97,20 @@ function initial(server: Server): LiveMetrics {
     diskHistory: Array(LEN).fill(disk),
     rxHistory: Array(LEN).fill(0),
     txHistory: Array(LEN).fill(0),
+    coreHistory: [],
+    diskRead: 0,
+    diskWrite: 0,
+    iops: 0,
+    ioUtil: 0,
+    swapIn: 0,
+    swapOut: 0,
+    netErrs: 0,
+    netDrops: 0,
+    retransPct: 0,
+    latencyMs: null,
+    rebootAt: null,
+    oomKills: 0,
+    oomAt: null,
     host: null,
     error: null,
     loading: real
@@ -85,7 +147,7 @@ export function useServerMetrics(
   // every two seconds for a value that is immediately discarded.
   const ref = useRef<LiveMetrics | null>(null)
   const state = (): LiveMetrics => (ref.current ??= initial(server))
-  const net = useRef<{ rx: number; tx: number; t: number } | null>(null)
+  const counters = useRef<CounterSnapshot | null>(null)
   const [, tick] = useState(0)
   // Host identity, id + saved-record revision. A different host — or the same
   // host after an edit — starts a fresh sparkline rather than carrying the
@@ -98,7 +160,7 @@ export function useServerMetrics(
     if (identityRef.current !== identity) {
       identityRef.current = identity
       ref.current = initial(server)
-      net.current = null
+      counters.current = null
     }
     let alive = true
 
@@ -141,17 +203,64 @@ export function useServerMetrics(
         const s = state()
         if (res?.ok && res.data) {
           const d = res.data
-          let rx = 0
-          let tx = 0
+          const prev = counters.current
           const now = Date.now()
-          if (net.current) {
-            const dt = (now - net.current.t) / 1000
-            if (dt > 0) {
-              rx = Math.max(0, (d.netRx - net.current.rx) / dt)
-              tx = Math.max(0, (d.netTx - net.current.tx) / dt)
-            }
+          const dtSec = prev && now > prev.t ? (now - prev.t) / 1000 : 0
+          const dtMs = dtSec * 1000
+          /**
+           * A counter that went backwards means the host rebooted (or the
+           * kernel restarted the counter). Treating the difference as a rate
+           * would invent a negative one, so it is detected first and every
+           * counter starts again from this sample.
+           */
+          const rebooted =
+            prev !== null && prev.uptime > 0 && d.uptime > 0 && d.uptime < prev.uptime - 5
+          const rate = (cur: number | null | undefined, was: number): number =>
+            dtSec > 0 && cur != null ? Math.max(0, cur - was) / dtSec : 0
+          const rx = rate(d.netRx, prev?.rx ?? d.netRx)
+          const tx = rate(d.netTx, prev?.tx ?? d.netTx)
+          const diskRead = rate(d.diskReadBytes, prev?.read ?? 0)
+          const diskWrite = rate(d.diskWriteBytes, prev?.write ?? 0)
+          const iops = rate(d.diskIos, prev?.ios ?? 0)
+          const ioBusyMs =
+            dtMs > 0 && d.diskIoMs != null ? Math.max(0, d.diskIoMs - (prev?.ioMs ?? d.diskIoMs)) : 0
+          const ioUtil = dtMs > 0 ? Math.min(100, (ioBusyMs / dtMs) * 100) : 0
+          const swapIn = rate(d.swapInPages, prev?.swapIn ?? 0)
+          const swapOut = rate(d.swapOutPages, prev?.swapOut ?? 0)
+          const netErrs = rate(d.netErrs, prev?.errs ?? 0)
+          const netDrops = rate(d.netDrops, prev?.drops ?? 0)
+          const outSegs = rebooted ? 0 : d.tcpOutSegs != null ? Math.max(0, d.tcpOutSegs - (prev?.tcpOut ?? d.tcpOutSegs)) : 0
+          const retrans =
+            rebooted || d.tcpRetransSegs == null
+              ? 0
+              : Math.max(0, d.tcpRetransSegs - (prev?.tcpRetrans ?? d.tcpRetransSegs))
+          const retransPct = outSegs > 0 ? Math.min(100, (retrans / outSegs) * 100) : s.retransPct
+          const oomDelta =
+            rebooted || d.oomKills == null
+              ? 0
+              : Math.max(0, d.oomKills - (prev?.oom ?? d.oomKills))
+          const oomKills = rebooted || d.oomKills == null ? 0 : s.oomKills + oomDelta
+          counters.current = {
+            // A reboot zeroes the kernel's counters, so the new snapshot has to
+            // take THIS sample's values rather than the previous ones.
+            rx: d.netRx,
+            tx: d.netTx,
+            errs: rebooted ? (d.netErrs ?? 0) : (d.netErrs ?? prev?.errs ?? 0),
+            drops: rebooted ? (d.netDrops ?? 0) : (d.netDrops ?? prev?.drops ?? 0),
+            read: rebooted ? (d.diskReadBytes ?? 0) : (d.diskReadBytes ?? prev?.read ?? 0),
+            write: rebooted ? (d.diskWriteBytes ?? 0) : (d.diskWriteBytes ?? prev?.write ?? 0),
+            ios: rebooted ? (d.diskIos ?? 0) : (d.diskIos ?? prev?.ios ?? 0),
+            ioMs: rebooted ? (d.diskIoMs ?? 0) : (d.diskIoMs ?? prev?.ioMs ?? 0),
+            swapIn: rebooted ? (d.swapInPages ?? 0) : (d.swapInPages ?? prev?.swapIn ?? 0),
+            swapOut: rebooted ? (d.swapOutPages ?? 0) : (d.swapOutPages ?? prev?.swapOut ?? 0),
+            tcpOut: rebooted ? (d.tcpOutSegs ?? 0) : (d.tcpOutSegs ?? prev?.tcpOut ?? 0),
+            tcpRetrans: rebooted
+              ? (d.tcpRetransSegs ?? 0)
+              : (d.tcpRetransSegs ?? prev?.tcpRetrans ?? 0),
+            uptime: d.uptime,
+            oom: rebooted ? (d.oomKills ?? 0) : (d.oomKills ?? prev?.oom ?? 0),
+            t: now
           }
-          net.current = { rx: d.netRx, tx: d.netTx, t: now }
           // A sweep that could not read the CPU or the memory holds the last
           // number the gauge had rather than dropping it to zero. Zero is a
           // perfectly idle machine, and a trough in the sparkline for a probe
@@ -165,6 +274,10 @@ export function useServerMetrics(
           // reading actually was stays on `host`, and the alert path below
           // uses that rather than this.
           const disk = d.diskPct ?? s.disk
+          const coreHistory =
+            d.cpuCores && d.cpuCores.length > 0
+              ? d.cpuCores.map((v, i) => push(s.coreHistory[i] ?? Array(LEN).fill(0), v))
+              : s.coreHistory
           ref.current = {
             cpu,
             ram,
@@ -176,6 +289,21 @@ export function useServerMetrics(
             diskHistory: push(s.diskHistory, disk),
             rxHistory: push(s.rxHistory, rx),
             txHistory: push(s.txHistory, tx),
+            coreHistory,
+            diskRead,
+            diskWrite,
+            iops,
+            ioUtil,
+            swapIn,
+            swapOut,
+            netErrs,
+            netDrops,
+            retransPct,
+            // A cache hit carries no measurement, so the last real one stays.
+            latencyMs: res.rttMs ?? s.latencyMs,
+            rebootAt: rebooted ? now - d.uptime * 1000 : s.rebootAt,
+            oomKills,
+            oomAt: oomDelta > 0 ? now : s.oomAt,
             host: d,
             error: null,
             loading: false

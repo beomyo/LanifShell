@@ -6261,7 +6261,10 @@ body:has(.palette-scrim) .toasts:not(.in-slot) {
   display: flex;
   align-items: center;
   gap: 5px;
-  height: 24px;
+  /* One line of text and nothing else; the shared 24px row left a visible
+     band of empty space above and below every name. */
+  height: 18px;
+  line-height: 1.25;
   padding-right: 6px;
   border-radius: 5px;
   color: var(--text-muted);
@@ -6456,6 +6459,15 @@ body:has(.palette-scrim) .toasts:not(.in-slot) {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+/* The shared table's 8px of vertical padding was sized for report rows. This
+   is a directory listing: every row is one short line, so the padding is
+   trimmed to a hair and the line height tightened, leaving rows barely taller
+   than their text. */
+.sftp-table tbody td {
+  padding-top: 1px;
+  padding-bottom: 1px;
+  line-height: 1.25;
 }
 .sftp-table .col-name {
   overflow: hidden;

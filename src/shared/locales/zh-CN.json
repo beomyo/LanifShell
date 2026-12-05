@@ -6062,6 +6062,7 @@
   "panel.files.deleteSelectedConfirm": "要删除选中的 {{count}} 项吗？文件夹会连同其中的所有内容一起删除。此操作无法撤销。",
   "panel.files.tree": "目录树",
   "panel.files.treeToggle": "展开或折叠",
+  "panel.files.treeResize": "调整目录树宽度",
   "panel.files.treeLoading": "正在加载…",
   "panel.files.deleted": "已删除 {{name}}",
   "panel.files.deletedMany": "已删除 {{count}} 项",

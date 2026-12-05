@@ -687,6 +687,27 @@ function RealSftp({
   const [dropping, setDropping] = useState(false)
   // Non-null while the breadcrumb is being typed into.
   const [editingPath, setEditingPath] = useState<string | null>(null)
+  // The folder tree's width, dragged by the handle under `.sftp-tree`. Per view,
+  // of the tab's lifetime, like the dock height above it: a narrow tree for one
+  // server's shallow layout says nothing about another's.
+  const [treeWidth, setTreeWidth] = useState(210)
+  const treeDrag = useRef<{ startX: number; startW: number } | null>(null)
+  const onTreeHandleDown = (e: React.MouseEvent): void => {
+    e.preventDefault()
+    treeDrag.current = { startX: e.clientX, startW: treeWidth }
+    const move = (ev: MouseEvent): void => {
+      const d = treeDrag.current
+      if (!d) return
+      setTreeWidth(Math.max(120, Math.min(520, d.startW + (ev.clientX - d.startX))))
+    }
+    const up = (): void => {
+      treeDrag.current = null
+      document.removeEventListener('mousemove', move)
+      document.removeEventListener('mouseup', up)
+    }
+    document.addEventListener('mousemove', move)
+    document.addEventListener('mouseup', up)
+  }
   const editorCommand = useApp((s) => s.settings.externalEditorCommand)
   const preferExternal = useApp((s) => s.settings.openFilesExternally)
   const openServerEditor = useApp((s) => s.openServerEditor)
@@ -1829,7 +1850,7 @@ function RealSftp({
         ) : (
           <input
             className="input mono"
-            style={{ flex: 1, height: 26 }}
+            style={{ flex: 1 }}
             autoFocus
             aria-label={t('panel.files.pathLabel')}
             value={editingPath}
@@ -2016,7 +2037,11 @@ function RealSftp({
       </div>
 
       <div className="sftp-main">
-        <aside className="sftp-tree" aria-label={t('panel.files.tree')}>
+        <aside
+          className="sftp-tree"
+          aria-label={t('panel.files.tree')}
+          style={{ width: treeWidth }}
+        >
           <div
             className={clsx('sftp-tree-row', samePath(treeRoot, path, treeCase) && 'active')}
             style={{ paddingLeft: 6 }}
@@ -2059,6 +2084,17 @@ function RealSftp({
             <div className="sftp-tree-note">{t('panel.files.treeLoading')}</div>
           )}
         </aside>
+        {/* Drag to give the tree more room for deep paths, or less for a
+            listing that needs the width; double-click restores the default. */}
+        <div
+          className="sftp-tree-handle"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label={t('panel.files.treeResize')}
+          title={t('panel.pane.dragResize')}
+          onMouseDown={onTreeHandleDown}
+          onDoubleClick={() => setTreeWidth(210)}
+        />
         <div
           className="sftp-list"
           ref={listRef}

@@ -6301,6 +6301,7 @@
   "panel.files.deleteSelectedConfirm": "Delete the {{count}} selected items? Folders are deleted with everything inside them. This cannot be undone.",
   "panel.files.tree": "Folder tree",
   "panel.files.treeToggle": "Expand or collapse",
+  "panel.files.treeResize": "Resize folder tree",
   "panel.files.treeLoading": "Loading…",
   "panel.files.deleted": "Deleted {{name}}",
   "panel.files.deletedMany": "Deleted {{count}} items",

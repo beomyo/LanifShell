@@ -6233,17 +6233,45 @@ body:has(.palette-scrim) .toasts:not(.in-slot) {
 .sftp-main {
   display: flex;
   flex: 1;
-  gap: var(--sp-3);
+  /* No gap: the resize handle below is a 12px column that supplies the
+     separation the gap used to, so the grab strip is not dead space the
+     listing gives up. */
+  gap: 0;
   min-height: 0;
 }
 .sftp-tree {
   flex: none;
-  width: 210px;
+  /* Width is per view, dragged by the handle beside it; 210px is the default
+     the view starts at. */
   overflow-x: hidden;
   overflow-y: auto;
   padding-right: 4px;
   border-right: 1px solid var(--border-subtle);
   font-size: var(--fs-md);
+}
+/* Sits between the tree and the listing as their only separator, so its 12px
+   is the whole of the gap the layout used to have. A thin line appears on
+   hover, the same accent rule the dock handle uses when grabbed. */
+.sftp-tree-handle {
+  position: relative;
+  flex: none;
+  width: var(--sp-3);
+  cursor: col-resize;
+}
+.sftp-tree-handle::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 5px;
+  width: 2px;
+  border-radius: 1px;
+  background: transparent;
+  transition: background 0.12s;
+}
+.sftp-tree-handle:hover::after,
+.sftp-tree-handle:active::after {
+  background: var(--accent);
 }
 .sftp-tree-row {
   display: flex;
@@ -6316,6 +6344,18 @@ body:has(.palette-scrim) .toasts:not(.in-slot) {
   flex-wrap: nowrap;
   position: relative;
   overflow: visible;
+}
+/* The path field replaces a strip of 28px crumbs (the `btn sm` height) when it
+   is clicked. Any other height makes the toolbar row grow, and the whole
+   listing below it — the tree and the table — jumps by the difference on every
+   click into the address bar. Pin the field to the row's height so switching
+   between the two costs nothing, and cap the crumb buttons themselves so a
+   locale with a taller line box cannot do the same thing. */
+.sftp-toolbar .viewbar > .input {
+  height: 28px;
+}
+.sftp-toolbar .viewbar .btn.sm {
+  height: 28px;
 }
 .sftp-col-wrap {
   position: relative;

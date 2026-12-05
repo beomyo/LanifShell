@@ -1833,6 +1833,12 @@ function RealSftp({
             autoFocus
             aria-label={t('panel.files.pathLabel')}
             value={editingPath}
+            // Typing a path is nearly always replacing the whole of it: the
+            // click that opened this came from a strip, not from a place in
+            // the text, and a caret parked at the end means "backspace the
+            // folder you just escaped" for anyone who starts typing. Select it
+            // all so the first keystroke — or Delete — clears the field.
+            onFocus={(ev) => ev.currentTarget.select()}
             onChange={(ev) => setEditingPath(ev.target.value)}
             onKeyDown={(ev) => {
               if (ev.key === 'Enter') {

@@ -872,6 +872,8 @@
   "settingsPage.ssh.reuse.title": "复用已认证连接",
   "settingsPage.ssh.reuse.desc": "已认证的连接会一直保留到应用退出，并由所有终端标签、文件浏览器和监控复用。因此两步验证只会在建立连接时询问一次，而不是每个空闲时段重新询问；只有服务器主动断开连接时才会再次认证。",
   "settingsPage.ssh.reuse.value": "不限制",
+  "settingsPage.ssh.reconnectOnLaunch.title": "启动时自动重连恢复的标签页",
+  "settingsPage.ssh.reconnectOnLaunch.desc": "默认开启。从上次窗口恢复的每个标签页都会在 LanifShell 启动时立即连接对应服务器，效果等同于逐个点击它们。关闭后，窗口会带着标签页恢复，等你点击后再连接——如果保存的标签页里有不想在启动时触碰的生产主机，建议关闭。",
   "settingsPage.ssh.idle.title": "保持已认证连接（分钟）",
   "settingsPage.ssh.jobsDetached.title": "连接断开时让任务继续运行",
   "settingsPage.ssh.agent.heading": "SSH 代理",

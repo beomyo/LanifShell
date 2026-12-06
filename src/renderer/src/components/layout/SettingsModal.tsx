@@ -235,6 +235,16 @@ export function SettingsModal(): React.JSX.Element | null {
           >
             <span className="chip ok">{t('settingsPage.ssh.reuse.value')}</span>
           </Row>
+          <Row
+            label={t('settingsPage.ssh.reconnectOnLaunch.title')}
+            hint={t('settingsPage.ssh.reconnectOnLaunch.desc')}
+          >
+            <Switch
+              checked={settings.reconnectOnLaunch !== false}
+              onChange={(v) => setSettings({ reconnectOnLaunch: v })}
+              label={t('settingsPage.ssh.reconnectOnLaunch.title')}
+            />
+          </Row>
         </Group>
       </div>
     </Modal>

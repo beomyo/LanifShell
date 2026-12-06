@@ -161,6 +161,17 @@ async function hydrate(): Promise<void> {
     // looks like. A fresh install gets the defaults instead, from
     // defaultModuleState() in DEFAULT_SETTINGS.
     useApp.getState().setSettings({ modules: backfillModules(savedModules, false) })
+    // The window as it was left, if the user asked for it back that way.
+    // Restored tabs are dormant until somebody clicks them; this is the one
+    // place that lifts every one of them at once, and only on a launch where
+    // the setting was already on. It runs after the store holds the tabs, so
+    // the terminal and file views mount awake and dial the same way clicking
+    // each tab would — no separate connect path to keep in step.
+    if (useApp.getState().settings.reconnectOnLaunch !== false) {
+      for (const tab of useApp.getState().tabs) {
+        if (tab.dormant) useApp.getState().wakeTab(tab.id)
+      }
+    }
   } else {
     // No data, or data written by an older (dummy-seeded) version — start clean
     // and overwrite it with the current empty seed.

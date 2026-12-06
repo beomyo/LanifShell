@@ -82,6 +82,8 @@ const COLUMN_DEFS = [
   // between browsing a folder and reading its disk usage.
   { id: 'share', label: 'panel.disk.col.share' },
   { id: 'size', label: 'panel.files.col.size' },
+  { id: 'folders', label: 'panel.disk.col.folders' },
+  { id: 'files', label: 'panel.disk.col.files' },
   { id: 'ownerGroup', label: 'panel.files.col.ownerGroup' },
   { id: 'modified', label: 'panel.files.col.modified' },
   { id: 'created', label: 'panel.files.col.created' },
@@ -97,7 +99,7 @@ const COLUMN_DEFS = [
 type ColumnId = (typeof COLUMN_DEFS)[number]['id']
 /** Columns that only exist while the disk analysis is on: they are what the
  *  analysis adds to the browser, and they would mean nothing without it. */
-const ANALYSIS_COLUMNS: ReadonlySet<ColumnId> = new Set(['share'])
+const ANALYSIS_COLUMNS: ReadonlySet<ColumnId> = new Set(['share', 'folders', 'files'])
 const COLUMN_LABEL = new Map<string, string>(COLUMN_DEFS.map((c) => [c.id, c.label]))
 /** Header text, where the picker's wording would not fit in a table head. */
 const COLUMN_HEADER = new Map<string, string>([['share', 'panel.disk.col.shareShort']])
@@ -110,6 +112,8 @@ const DEFAULT_WIDTHS: Record<ColumnId, number> = {
   name: 260,
   share: 128,
   size: 96,
+  folders: 84,
+  files: 76,
   ownerGroup: 140,
   modified: 165,
   created: 165,
@@ -125,7 +129,15 @@ const MIN_COLUMN_WIDTH = 60
 /** Where a column cannot do its job at the generic minimum. The share column
  *  is a bar and a number side by side: below this the bar is a sliver and the
  *  column says nothing the size column does not. */
-const COLUMN_FLOORS: Partial<Record<ColumnId, number>> = { share: 104 }
+const COLUMN_FLOORS: Partial<Record<ColumnId, number>> = {
+  // A bar and a number side by side: below this the bar is a sliver and the
+  // column says nothing the size column does not.
+  share: 104,
+  // Five-digit file counts are ordinary on a home directory, and a count that
+  // reads "348…" is a number the user cannot use.
+  files: 72,
+  folders: 76
+}
 const floorOf = (id: ColumnId): number => COLUMN_FLOORS[id] ?? MIN_COLUMN_WIDTH
 /** The name gives space away last, and never below this unless the user made
  *  it narrower themselves. */
@@ -185,7 +197,11 @@ function loadColumnPrefs(): ColumnPrefs {
         // A column added after a preference was saved belongs beside the one it
         // belongs to, not after every column the user ever reordered.
         if (id === 'share') order.splice(Math.max(0, order.indexOf('name') + 1), 0, id)
-        else order.push(id)
+        else if (id === 'files' || id === 'folders') {
+          // Right after the size they break down.
+          const size = order.indexOf('size')
+          order.splice(size < 0 ? order.length : size + 1, 0, id)
+        } else order.push(id)
       }
       // The analysis columns are not a preference: they are on exactly when
       // the analyse button is, so a stored copy is dropped here and re-added
@@ -243,6 +259,8 @@ function compareEntries(a: SftpEntry, b: SftpEntry, key: ColumnId): number {
     // The disk analysis columns are measured, not stat'ed, so they sort in
     // compareRow below; here they fall back to the name.
     case 'share':
+    case 'files':
+    case 'folders':
       return byName()
     case 'size':
       return a.size - b.size || byName()
@@ -1690,6 +1708,10 @@ function RealSftp({
     switch (key) {
       case 'share':
         return byMetric(a, b, (e) => (e.du?.size == null ? null : e.du.size))
+      case 'files':
+        return byMetric(a, b, (e) => (e.du ? e.du.files : null))
+      case 'folders':
+        return byMetric(a, b, (e) => (e.du ? e.du.folders : null))
       case 'size':
         // The listing's own stat size is meaningless for a directory, so while
         // the analysis is on this column orders by what `du` measured.
@@ -1754,6 +1776,10 @@ function RealSftp({
           </span>
         )
       }
+      case 'files':
+        return e.du ? (e.du.files ?? '—') : '—'
+      case 'folders':
+        return e.du ? (e.du.folders ?? '—') : '—'
       case 'name':
         return renaming === e.name ? (
           <input

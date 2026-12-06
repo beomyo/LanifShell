@@ -405,6 +405,21 @@ export interface AppSettings {
    * by default later is a one-character change that reaches existing installs.
    */
   terminalClickToMove?: boolean
+  /**
+   * Dial the servers whose tabs were restored at launch, instead of leaving
+   * them behind a Reconnect card.
+   *
+   * ON unless the user says otherwise. Restored tabs are dormant by default
+   * because a launch that dials eight hosts is a decision the app does not get
+   * to make silently; this is the switch that says the user has made it. It is
+   * on by default because reopening the window you left is what people expect
+   * of a workspace, and the one session that should not come back is a
+   * production host, which the switch turns off for good.
+   *
+   * Optional, and absence reads as ON, so an upgrade reaches existing installs
+   * without writing a preference they never chose.
+   */
+  reconnectOnLaunch?: boolean
   // Whether a job may detach from its channel and run on under a marker
   // directory (roadmap B2). Absence reads as ENABLED, in both the store and
   // main, for localTerminalEnabled's reason a few lines above: a `false` that

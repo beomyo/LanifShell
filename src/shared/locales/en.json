@@ -900,6 +900,8 @@
   "settingsPage.ssh.reuse.title": "Reuse authenticated connections",
   "settingsPage.ssh.reuse.desc": "An authenticated connection is kept for as long as the app is running and reused by every terminal tab, the file browser and the monitor. A second factor is therefore asked once per connection, not once per idle window; it is asked again only if the server itself drops the connection.",
   "settingsPage.ssh.reuse.value": "Unlimited",
+  "settingsPage.ssh.reconnectOnLaunch.title": "Reconnect restored tabs on launch",
+  "settingsPage.ssh.reconnectOnLaunch.desc": "On by default. Every tab restored from the last window dials its server as soon as LanifShell starts, the way clicking it would. Turn it off to bring the window back with its tabs waiting for a click — the safer choice if your saved tabs include a production host you do not want touched on launch.",
   "settingsPage.ssh.idle.title": "Keep authenticated connections open (minutes)",
   "settingsPage.ssh.jobsDetached.title": "Let jobs keep running when the connection drops",
   "settingsPage.ssh.agent.heading": "SSH agent",

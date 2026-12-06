@@ -6239,14 +6239,47 @@ body:has(.palette-scrim) .toasts:not(.in-slot) {
   gap: 0;
   min-height: 0;
 }
-.sftp-tree {
+/* Two panes, each with its own top bar.
+
+   The folder tree and the listing used to share one toolbar strip across the
+   whole width, which put the address bar over the tree it does not address and
+   left the tree's own header as a bare root row. Now each pane owns its top:
+   the tree has its name, the listing has the path, filter and actions, and the
+   two never move each other. */
+.sftp-workspace {
+  display: flex;
+  flex: 1;
+  gap: 0;
+  min-height: 0;
+}
+.sftp-tree-pane {
+  display: flex;
   flex: none;
-  /* Width is per view, dragged by the handle beside it; 210px is the default
-     the view starts at. */
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  /* The divider belongs to the pane, not to the scrolling tree inside it: a
+     border on the scroller would stop at the last folder and leave the column
+     line ending in mid-air whenever the tree was shorter than the pane. */
+  border-right: 1px solid var(--border-subtle);
+}
+.sftp-pane {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.sftp-tree {
+  flex: 1;
+  /* Width comes from the pane above, dragged by the handle beside it; 210px
+     is the default the view starts at. */
+  min-height: 0;
   overflow-x: hidden;
   overflow-y: auto;
-  padding-right: 4px;
-  border-right: 1px solid var(--border-subtle);
+  /* A little air at the top only: the tree has no header row of its own, so
+     its first folder would otherwise sit flush against the toolbar's rule. */
+  padding: 4px 4px 2px 0;
   font-size: var(--fs-md);
 }
 /* Sits between the tree and the listing as their only separator, so its 12px
@@ -6255,6 +6288,9 @@ body:has(.palette-scrim) .toasts:not(.in-slot) {
 .sftp-tree-handle {
   position: relative;
   flex: none;
+  /* Its grab strip is live down its whole height, including the pane head
+     above the tree, so the divider reads as one continuous line. */
+  align-self: stretch;
   width: var(--sp-3);
   cursor: col-resize;
 }
@@ -6354,6 +6390,18 @@ body:has(.palette-scrim) .toasts:not(.in-slot) {
 .sftp-toolbar .viewbar > .input {
   height: 28px;
 }
+/* The field's focus ring is a 3px shadow outside its border. In a 31px row
+   pinned under a hairline, the bottom of that ring was drawn over the rule and
+   the rule won, so the field looked cut off exactly while it was being typed
+   into. Room below the field, and the ring stays inside the toolbar. */
+.sftp-toolbar > .sftp-path-field {
+  height: 26px;
+  min-width: 0;
+  padding: 0 8px;
+}
+.sftp-toolbar > .sftp-path-field:focus {
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
 .sftp-toolbar .viewbar .btn.sm {
   height: 28px;
 }
@@ -6406,6 +6454,12 @@ body:has(.palette-scrim) .toasts:not(.in-slot) {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  /* One line, always: a header that wraps makes the sticky head two rows tall
+     and every listing pay for it. It ellipsises instead. */
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 .sftp-table thead th.dragging {
   opacity: 0.45;
@@ -6487,7 +6541,26 @@ body:has(.palette-scrim) .toasts:not(.in-slot) {
 .sftp-filter .input:focus {
   box-shadow: none;
 }
-/* The header stays put while the directory scrolls under it. */
+/* The header stays put while the directory scrolls under it. It is one short
+   uppercase line, so its rows use the table's body padding rather than the
+   report table's 8px: 32px of header over a 22px row was a third of the dock.
+   (This block deliberately sits at this point in the file: it was already here
+   before the analysis rules below, and moving it changes which of the two the
+   browser applies.) */
+.sftp-table thead th {
+  height: 24px;
+  padding-top: 0;
+  padding-bottom: 0;
+  line-height: 1.2;
+}
+/* The disk analysis adds a column without adding width, so each column gives
+   back a few pixels of padding to its right. Only the right: the left padding
+   is the gutter the name and every row start in, and taking 4px off it moved
+   the whole listing sideways the moment the button was pressed. */
+.sftp-list.analyzing .sftp-table thead th,
+.sftp-list.analyzing .sftp-table tbody td {
+  padding-right: 8px;
+}
 .sftp-list .sftp-table thead th {
   position: sticky;
   top: 0;
@@ -6571,6 +6644,12 @@ body:has(.palette-scrim) .toasts:not(.in-slot) {
 }
 .sftp-table tr.selected td:first-child {
   box-shadow: inset 2px 0 0 var(--accent);
+}
+/* A path the disk analysis was told to skip. It stays in the listing, at
+   reduced emphasis, so the exclusion can be undone from the row it applies
+   to rather than from a separate list nobody opens. */
+.sftp-table tr.excluded td {
+  color: var(--text-faint);
 }
 
 /* ============================ Settings dialog ============================ */
@@ -7585,11 +7664,15 @@ body:has(.palette-scrim) .toasts:not(.in-slot) {
    deliberately shallow: this strip is the gap between the terminal and the
    files it operates on, and every pixel it takes is a pixel of listing. */
 .sftp-toolbar {
-  position: sticky;
-  top: 0;
-  z-index: 4;
-  margin: 0 -6px 4px;
-  padding: 2px 6px;
+  /* The pane no longer scrolls as a whole — the listing under it does — so
+     this is simply the first row of the pane, not a sticky band over it. */
+  display: flex;
+  flex: none;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: var(--sp-1);
+  height: 31px;
+  padding: 0 6px 0 4px;
   background: var(--bg-panel);
   border-bottom: 1px solid var(--border-subtle);
 }
@@ -7633,208 +7716,78 @@ body:has(.palette-scrim) .toasts:not(.in-slot) {
 }
 
 /* ===================== Disk usage in the Files pane =====================
-   The listing area scrolls; the analysis is a block inside it. Its own header
-   sticks to the top of that scroll while a deep tree is read. */
-.disk-inline {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 8px;
-  container-type: inline-size;
-}
-.disk-summary {
-  display: flex;
-  flex: none;
+   The analysis is a column in the browser's own listing, not a view of its
+   own: the same rows, the same headers, the same menu, with the measured size
+   and the share of the folder folded in. That leaves two pieces of its own
+   furniture — the share bar in each row, and the status strip above the table
+   that says what is still being measured. */
+/* The analysis's own readout, inside the share column's header: the total
+   those bars are a share of, or how much of the walk is done. Small and
+   right-aligned so it never competes with the column name. */
+.disk-head-note {
+  display: inline-flex;
   align-items: center;
-  gap: 8px;
-  font-size: var(--fs-sm);
-}
-.disk-path {
-  min-width: 0;
-  overflow: hidden;
-  color: var(--text-muted);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.disk-total {
-  font-weight: 600;
-}
-/* The directory divided between its largest children, Treemap-style but one
-   row high: identity comes from the same colour in the tree below. */
-.disk-map {
-  display: flex;
-  flex: none;
-  width: 100%;
-  height: 14px;
-  overflow: hidden;
-  border-radius: 4px;
-  background: var(--bg-card);
-}
-.disk-map-seg {
-  height: 100%;
-  min-width: 1px;
-}
-.disk-map-seg + .disk-map-seg {
-  box-shadow: inset 1px 0 0 rgba(0, 0, 0, 0.28);
-}
-.disk-map-seg.other {
-  opacity: 0.5;
-}
-.disk-head {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  height: 24px;
-  padding: 0 8px 0 6px;
-  border-bottom: 1px solid var(--border-subtle);
-  background: var(--bg-panel);
+  gap: 3px;
+  margin-left: auto;
+  padding: 0 2px;
+  border-radius: 3px;
   color: var(--text-faint);
   font-size: var(--fs-xs);
-}
-.disk-th {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  height: 100%;
-  padding: 0;
-  color: inherit;
-  font: inherit;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+  text-transform: none;
   white-space: nowrap;
 }
-.disk-th:hover {
+.disk-head-note:hover {
+  background: var(--bg-hover);
   color: var(--text);
 }
-.disk-name-th {
-  flex: 1 1 auto;
-  min-width: 0;
-  text-align: left;
+.disk-head-note.error {
+  color: var(--danger);
 }
-.disk-size-th {
-  flex: none;
-  width: 78px;
-  justify-content: flex-end;
-}
-.disk-mtime-th {
-  flex: none;
-  width: 116px;
-  justify-content: flex-end;
-}
-.disk-count-th {
-  flex: none;
-  width: 62px;
-  justify-content: flex-end;
-}
-.disk-pct-th {
-  flex: none;
-  width: 50px;
-  justify-content: flex-end;
-  cursor: default;
-}
-.disk-row {
+/* One row of the share column: a track and the percentage, so a tall tree can
+   be read at a glance without hunting for the number. The bar is drawn against
+   the folder's total, which is why the column doubles as the comparison. */
+.disk-share {
   display: flex;
-  align-items: center;
-  gap: 6px;
-  height: 22px;
-  padding-right: 8px;
-  border-bottom: 1px solid var(--border-subtle);
-  font-size: var(--fs-sm);
-  cursor: default;
-  user-select: none;
-}
-.disk-row.dir {
-  cursor: pointer;
-}
-.disk-row:hover {
-  background: var(--bg-hover);
-}
-.disk-chev {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 14px;
-  color: var(--text-faint);
-}
-.disk-file-icon {
-  display: grid;
-  flex: none;
-  place-items: center;
-  color: var(--text-faint);
-}
-.disk-name {
-  flex: 1 1 40%;
+  /* Fills the cell: the bar takes what the percentage leaves, so a wide pane
+     gives a long bar instead of a fixed stub beside dead space. */
+  width: 100%;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  align-items: center;
+  gap: 8px;
 }
-.disk-bar {
-  flex: 0 1 22%;
-  min-width: 48px;
+.disk-share-track {
+  flex: 1 1 auto;
+  min-width: 12px;
   height: 6px;
+  max-height: 6px;
   overflow: hidden;
   border-radius: 3px;
   background: var(--bg-card);
 }
-.disk-bar > span {
+.disk-share-track > span {
   display: block;
   height: 100%;
   border-radius: 3px;
+  background: var(--accent);
 }
-.disk-size {
+.disk-share-pct {
   flex: none;
-  width: 78px;
+  width: 44px;
   color: var(--text-muted);
   font-size: var(--fs-xs);
   text-align: right;
+  font-variant-numeric: tabular-nums;
 }
-.disk-mtime {
-  flex: none;
-  width: 116px;
-  overflow: hidden;
-  color: var(--text-muted);
-  font-size: var(--fs-xs);
-  text-align: right;
-  white-space: nowrap;
-}
-.disk-count {
-  flex: none;
-  width: 62px;
-  color: var(--text-muted);
-  font-size: var(--fs-xs);
-  text-align: right;
-}
-.disk-pct {
-  flex: none;
-  width: 50px;
-  color: var(--text-muted);
-  font-size: var(--fs-xs);
-  text-align: right;
-}
-/* A split pane cannot hold five numeric columns beside a name and a bar.
-   Shed the least consulted ones first, keeping the name, size and share. */
-@container (max-width: 760px) {
-  .disk-mtime,
-  .disk-mtime-th {
-    display: none;
-  }
-}
-@container (max-width: 560px) {
-  .disk-count,
-  .disk-count-th {
-    display: none;
-  }
-}
-.disk-note {
-  height: 20px;
-  gap: 6px;
-  color: var(--text-faint);
-  font-size: var(--fs-xs);
+/* A column the analyse button owns is not checkable in the picker; the tag
+   says so instead of leaving a greyed checkbox unexplained. */
+.sftp-col-option.locked {
   cursor: default;
 }
-.disk-note-text {
+.sftp-col-tag {
+  margin-left: auto;
   font-size: var(--fs-xs);
 }
 /* Exclusion lists: one path per row, removable from the right. */

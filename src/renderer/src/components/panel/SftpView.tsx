@@ -15,9 +15,11 @@ import {
   Loader2,
   TableProperties,
   HardDrive,
+  EyeOff,
   ArrowUp,
   ArrowDown,
-  AlertTriangle, CornerLeftUp
+  ArrowLeft,
+  AlertTriangle,
 } from 'lucide-react'
 import { ContextMenu, MenuEntry } from '../connections/ContextMenu'
 import { Modal } from '../common/Modal'
@@ -37,7 +39,7 @@ import type { Server } from '../../types'
 import type { SftpEntry, SftpProgress, SftpResult, SftpUploadSummary, SshAuth } from '../../../../shared/ssh'
 import { bridgeOn } from '../../lib/bridge'
 import { EmptyState } from '../common/EmptyState'
-import { DiskUsageView } from './DiskUsageView'
+import { useDiskAnalysis, type DiskRow } from '../../hooks/useDiskAnalysis'
 import { t as tr, useT } from '../../lib/i18n'
 import type { MessageKey } from '../../../../shared/i18n'
 
@@ -76,6 +78,9 @@ function dateTime(ms?: number): string {
 // dragged into a different order.
 const COLUMN_DEFS = [
   { id: 'name', label: 'panel.files.col.name' },
+  // Shown only while the analyse button is on: it is the whole difference
+  // between browsing a folder and reading its disk usage.
+  { id: 'share', label: 'panel.disk.col.share' },
   { id: 'size', label: 'panel.files.col.size' },
   { id: 'ownerGroup', label: 'panel.files.col.ownerGroup' },
   { id: 'modified', label: 'panel.files.col.modified' },
@@ -90,7 +95,12 @@ const COLUMN_DEFS = [
 ] as const
 
 type ColumnId = (typeof COLUMN_DEFS)[number]['id']
+/** Columns that only exist while the disk analysis is on: they are what the
+ *  analysis adds to the browser, and they would mean nothing without it. */
+const ANALYSIS_COLUMNS: ReadonlySet<ColumnId> = new Set(['share'])
 const COLUMN_LABEL = new Map<string, string>(COLUMN_DEFS.map((c) => [c.id, c.label]))
+/** Header text, where the picker's wording would not fit in a table head. */
+const COLUMN_HEADER = new Map<string, string>([['share', 'panel.disk.col.shareShort']])
 const COLUMN_IDS = COLUMN_DEFS.map((c) => c.id) as ColumnId[]
 const DEFAULT_VISIBLE: ColumnId[] = ['name', 'size', 'ownerGroup', 'modified', 'perms']
 const COLUMNS_KEY = 'lanifshell.sftp.columns'
@@ -98,7 +108,8 @@ const COLUMNS_KEY = 'lanifshell.sftp.columns'
 /** Starting widths, in CSS pixels; the user can drag them from there. */
 const DEFAULT_WIDTHS: Record<ColumnId, number> = {
   name: 260,
-  size: 90,
+  share: 128,
+  size: 96,
   ownerGroup: 140,
   modified: 165,
   created: 165,
@@ -111,6 +122,11 @@ const DEFAULT_WIDTHS: Record<ColumnId, number> = {
   target: 200
 }
 const MIN_COLUMN_WIDTH = 60
+/** Where a column cannot do its job at the generic minimum. The share column
+ *  is a bar and a number side by side: below this the bar is a sliver and the
+ *  column says nothing the size column does not. */
+const COLUMN_FLOORS: Partial<Record<ColumnId, number>> = { share: 104 }
+const floorOf = (id: ColumnId): number => COLUMN_FLOORS[id] ?? MIN_COLUMN_WIDTH
 /** The name gives space away last, and never below this unless the user made
  *  it narrower themselves. */
 const NAME_FLOOR = 140
@@ -164,9 +180,21 @@ function loadColumnPrefs(): ColumnPrefs {
       const order = Array.isArray(parsed.order)
         ? parsed.order.filter((id): id is ColumnId => COLUMN_IDS.includes(id as ColumnId))
         : []
-      for (const id of COLUMN_IDS) if (!order.includes(id)) order.push(id)
+      for (const id of COLUMN_IDS) {
+        if (order.includes(id)) continue
+        // A column added after a preference was saved belongs beside the one it
+        // belongs to, not after every column the user ever reordered.
+        if (id === 'share') order.splice(Math.max(0, order.indexOf('name') + 1), 0, id)
+        else order.push(id)
+      }
+      // The analysis columns are not a preference: they are on exactly when
+      // the analyse button is, so a stored copy is dropped here and re-added
+      // by the toggle when it is switched on.
       const visible = Array.isArray(parsed.visible)
-        ? parsed.visible.filter((id): id is ColumnId => COLUMN_IDS.includes(id as ColumnId))
+        ? parsed.visible.filter(
+            (id): id is ColumnId =>
+              COLUMN_IDS.includes(id as ColumnId) && !ANALYSIS_COLUMNS.has(id as ColumnId)
+          )
         : DEFAULT_VISIBLE
       // The name column is what identifies the row; it is never hidden.
       if (!visible.includes('name')) visible.unshift('name')
@@ -212,6 +240,10 @@ function compareEntries(a: SftpEntry, b: SftpEntry, key: ColumnId): number {
   switch (key) {
     case 'name':
       return byName()
+    // The disk analysis columns are measured, not stat'ed, so they sort in
+    // compareRow below; here they fall back to the name.
+    case 'share':
+      return byName()
     case 'size':
       return a.size - b.size || byName()
     case 'ownerGroup':
@@ -234,6 +266,8 @@ function compareEntries(a: SftpEntry, b: SftpEntry, key: ColumnId): number {
       return (a.atime ?? 0) - (b.atime ?? 0) || byName()
     case 'target':
       return (a.target ?? '').localeCompare(b.target ?? '') || byName()
+    default:
+      return byName()
   }
 }
 
@@ -482,10 +516,27 @@ function RealSftp({
     return () => ro.disconnect()
   }, [connected])
   const [query, setQuery] = useState('')
-  /** Whether the listing shows disk usage instead of plain file metadata.
-   *  Off by default: analysing a directory walks the whole tree on the host,
+  /** Whether the listing carries a share column.
+   *  Off by default: analysing a directory walks every child on the host,
    *  which nobody should pay for just by opening a folder. */
   const [analyzing, setAnalyzing] = useState(false)
+  // Turning the analysis on shows its columns and turning it off hides them;
+  // which of the others are visible stays the user's own choice throughout.
+  useEffect(() => {
+    setColumns((prev) => {
+      const visible = new Set(prev.visible)
+      for (const id of ANALYSIS_COLUMNS) {
+        if (analyzing) visible.add(id)
+        else visible.delete(id)
+      }
+      if (visible.size === prev.visible.size && [...visible].every((id) => prev.visible.has(id)))
+        return prev
+      return { ...prev, visible }
+    })
+    if (!analyzing && sort && ANALYSIS_COLUMNS.has(sort.key)) setSort(null)
+    // `sort` is read to clear it, not to rebuild the columns on every sort.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [analyzing])
   /** The two exclusion lists, kept separately because they have two scopes. */
   const serverKey = server?.id ?? 'local'
   const [globalExcluded, setGlobalExcluded] = useState<ReadonlySet<string>>(() =>
@@ -507,6 +558,16 @@ function RealSftp({
     () => new Set([...globalExcluded, ...serverExcluded]),
     [globalExcluded, serverExcluded]
   )
+  // Sizes for this folder, read by `du` on the host. Only runs while the
+  // analyse button is on; with it off no extra call is made.
+  const disk = useDiskAnalysis({ server, root: path, enabled: analyzing, excluded })
+  // Re-listing the same folder (after a delete, rename or upload) changes what
+  // there is to measure, and the analysis is keyed on the PATH. A ref, not a
+  // dependency: `list` must not be rebuilt every time a row is measured.
+  const rescanDisk = useRef(disk.rescan)
+  rescanDisk.current = disk.rescan
+  const analyzingRef = useRef(analyzing)
+  analyzingRef.current = analyzing
   const [ctx, setCtx] = useState<{ x: number; y: number; entry: SftpEntry; names: string[] } | null>(null)
   // A right-click that did not land on a row: the empty part of the listing.
   const [blankCtx, setBlankCtx] = useState<{ x: number; y: number } | null>(null)
@@ -612,13 +673,16 @@ function RealSftp({
     let deficit = total - paneWidth
     // Shrink the optional columns towards their floor, proportionally: the
     // deficit is taken from each one's reducible part, not its floor.
-    const reducible = otherIds.reduce((sum, id) => sum + Math.max(0, (widths.get(id) ?? 0) - MIN_COLUMN_WIDTH), 0)
+    const reducible = otherIds.reduce(
+      (sum, id) => sum + Math.max(0, (widths.get(id) ?? 0) - floorOf(id)),
+      0
+    )
     const take = Math.min(deficit, reducible)
     if (reducible > 0 && take > 0) {
       const keep = 1 - take / reducible
       for (const id of otherIds) {
         const base = widths.get(id) ?? 0
-        widths.set(id, MIN_COLUMN_WIDTH + Math.max(0, base - MIN_COLUMN_WIDTH) * keep)
+        widths.set(id, floorOf(id) + Math.max(0, base - floorOf(id)) * keep)
       }
       deficit -= take
     }
@@ -911,6 +975,9 @@ function RealSftp({
         setAnchor(null)
         setLoading(false)
         if (!sameDir && listRef.current) listRef.current.scrollTop = 0
+        // The analysis holds sizes for the folder as it was. A file that just
+        // arrived would otherwise sit under a spinner forever.
+        if (sameDir && analyzingRef.current) rescanDisk.current()
         return true
       }
       const detail = res?.error
@@ -1551,36 +1618,96 @@ function RealSftp({
     : pathNorm.split('/').filter(Boolean)
   const crumbPath = (count: number): string =>
     drive ? `${drive[1]}/${parts.slice(0, count).join('/')}` : `/${parts.slice(0, count).join('/')}`
+  // What the up button in the path bar walks to. `..` used to be a row in the
+  // table; a control that only ever goes one place belongs with the address it
+  // changes, and the row cost every listing a line that matched no filter.
   const parent = parentPath(pathNorm)
 
   /**
-   * The parent, written the way every shell and file manager writes it.
+   * The rows, with the disk analysis folded in.
    *
-   * The breadcrumb above can already go up, but `..` is the notation people
-   * arrive with — from `ls`, from Finder, from every SFTP client — and its
-   * absence is the kind of small unfamiliarity that makes a tree feel like
-   * somebody else's idea of a filesystem.
-   *
-   * Only `..`, not `.`: it is the one that DOES something. A row for the
-   * directory you are already looking at is a control that cannot be pressed,
-   * and `ls` prints it because `ls` prints entries, not because anyone
-   * navigates to it.
-   *
-   * Filtered out while searching, because it matches no query and a stray `..`
-   * on top of three results reads as a result.
+   * One list, not two. The analysis used to replace the listing with a tree of
+   * its own, so turning it on swapped the columns, the rows, the selection and
+   * the context menu for a different set — and the only way to read a name was
+   * to read it twice, once in each view. Here the browser's own rows gain the
+   * measured size, the share bar and the counts; nothing else moves.
    */
-  const upRow: SftpEntry | null =
-    parent !== null && query.trim() === ''
-      ? { name: '..', dir: true, link: false, size: 0, mtime: 0, perms: '' }
-      : null
+  const measured = useMemo(() => {
+    if (!analyzing) return null
+    const byName = new Map(disk.rows.map((r) => [r.name, r] as const))
+    return byName
+  }, [analyzing, disk.rows])
 
-  const visible = entries.filter((e) => e.name.toLowerCase().includes(query.toLowerCase()))
+  type Row = SftpEntry & { du?: DiskRow }
+  const withDisk = (list: SftpEntry[]): Row[] =>
+    measured ? list.map((e) => ({ ...e, du: measured.get(e.name) } as Row)) : list
+
+  const visible: Row[] = withDisk(
+    entries.filter((e) => e.name.toLowerCase().includes(query.toLowerCase()))
+  )
+  /** The bytes this row holds: measured for a folder, already known for a
+   *  file. A folder's own stat size is the directory entry, not its contents,
+   *  which is why it has to be walked. */
+  const diskSize = (e: SftpEntry & { du?: DiskRow }): number | null => {
+    const measured = e.du?.size
+    if (measured != null) return measured
+    return e.dir ? null : e.size
+  }
+  /** Still being measured, as opposed to having nothing to measure. */
+  const isPending = (e: Row): boolean => !!e.dir && e.du?.size == null && !e.du?.measureError && !isExcluded(e)
+  // The share is this row's bytes over the whole folder, not over the rows the
+  // filter happens to leave: typing a query narrows what is listed, and a
+  // percentage that moved with it would stop being about the folder at all.
+  const folderTotal = (() => {
+    if (!analyzing) return 0
+    // Every child in this folder counts, excluded or not: excluding a path
+    // stops future walks of it, it does not make the bytes already on disk
+    // vanish. Files are the listing's own sizes, folders the measured ones.
+    let total = 0
+    for (const e of measured ? withDisk(entries) : entries) total += diskSize(e) ?? 0
+    return total
+  })()
+  /** A row the analysis was told to skip: it stays listed (so the choice can be
+   *  undone from the same place) but is never sized. */
+  const isExcluded = (e: Row): boolean =>
+    !!e.du && excluded.has(e.du.path)
+
+  /** Compare on a measured value; unmeasured rows sort after measured ones in
+   *  both directions, the same rule the listing uses for missing fields. */
+  const byMetric = (
+    a: SftpEntry & { du?: DiskRow },
+    b: SftpEntry & { du?: DiskRow },
+    pick: (e: SftpEntry & { du?: DiskRow }) => number | null
+  ): number => {
+    const av = pick(a)
+    const bv = pick(b)
+    if (av === null && bv === null) return a.name.localeCompare(b.name)
+    if (av === null) return 1
+    if (bv === null) return -1
+    return av - bv || a.name.localeCompare(b.name)
+  }
+  const compareRow = (a: Row, b: Row, key: ColumnId): number => {
+    switch (key) {
+      case 'share':
+        return byMetric(a, b, (e) => (e.du?.size == null ? null : e.du.size))
+      case 'size':
+        // The listing's own stat size is meaningless for a directory, so while
+        // the analysis is on this column orders by what `du` measured.
+        if (analyzing && (a.du || b.du)) return byMetric(a, b, diskSize)
+        return compareEntries(a, b, key)
+      default:
+        return compareEntries(a, b, key)
+    }
+  }
+
   // Folders stay above files whatever the sort key is; the key orders the
-  // folders among themselves and the files among themselves.
-  const ordered = sort
+  // folders among themselves and the files among themselves. Unmeasured rows
+  // keep their place at the end rather than being interleaved with numbers
+  // that are still arriving — the list stops reshuffling under the cursor.
+  const ordered: Row[] = sort
     ? [...visible].sort((a, b) => {
         if (a.dir !== b.dir) return a.dir ? -1 : 1
-        return compareEntries(a, b, sort.key) * (sort.dir === 'asc' ? 1 : -1)
+        return compareRow(a, b, sort.key) * (sort.dir === 'asc' ? 1 : -1)
       })
     : visible
 
@@ -1593,8 +1720,40 @@ function RealSftp({
           ? 'mono faint'
           : 'faint'
 
-  const renderCell = (id: ColumnId, e: SftpEntry): React.ReactNode => {
+  const renderCell = (id: ColumnId, e: Row): React.ReactNode => {
     switch (id) {
+      // The analysis column: a measured bar plus the number the browser's own
+      // size column cannot give, because a directory's stat size is a lie.
+      case 'share': {
+        const size = diskSize(e)
+        const pct = size !== null && folderTotal > 0 ? (size / folderTotal) * 100 : null
+        if (size === null)
+          // An excluded path is never measured, so it must not spin forever; a
+          // row that failed says why on hover.
+          return isExcluded(e) ? (
+            <span className="faint" title={t('panel.disk.excludedRow')}>
+              —
+            </span>
+          ) : e.du?.measureError ? (
+            <span className="faint" title={e.du.measureError}>
+              —
+            </span>
+          ) : isPending(e) ? (
+            // Still in the queue, including a row the listing has and the
+            // analysis has not reached yet.
+            <Loader2 size={11} className="spin faint" aria-label={t('panel.disk.loading')} />
+          ) : (
+            '—'
+          )
+        return (
+          <span className="disk-share" title={t('panel.disk.col.share')}>
+            <span className="disk-share-track">
+              <span style={{ width: `${Math.min(100, pct ?? 0)}%` }} />
+            </span>
+            <span className="disk-share-pct">{pct === null ? '—' : `${pct.toFixed(1)}%`}</span>
+          </span>
+        )
+      }
       case 'name':
         return renaming === e.name ? (
           <input
@@ -1617,13 +1776,15 @@ function RealSftp({
           </span>
         )
       case 'size':
-        return e.dir ? '—' : bytes(e.size)
+        // While the analysis is on, a folder's size is the measured one: `du`
+        // walks it, whereas the listing only ever had the directory inode.
+        return diskSize(e) === null ? (e.dir ? '—' : bytes(e.size)) : bytes(diskSize(e) as number)
       // One column, not two: "root/root" reads as the owner and its group at
       // a glance, and halves the width the pair takes.
       case 'ownerGroup':
         return `${e.owner || '—'}/${e.group || '—'}`
       case 'modified':
-        return dateTime(e.mtime)
+        return dateTime(e.du?.mtime ?? e.mtime)
       case 'created':
         return dateTime(e.ctime)
       case 'perms':
@@ -1671,6 +1832,49 @@ function RealSftp({
     }
     setSelected(new Set([entry.name]))
     setAnchor(entry.name)
+  }
+
+  // The analysis's own menu: the row's panel actions, plus the one choice the
+  // analysis adds to it — skip this path, or put it back.
+  const diskMenu = (names: string[]): MenuEntry[] => {
+    const base = menu(names)
+    const targets = entries.filter((entry) => names.includes(entry.name))
+    if (targets.length !== 1) return base
+    const target = targets[0]
+    const abs = join(path, target.name)
+    const skip = excluded.has(abs)
+    return [
+      ...base,
+      { separator: true, label: '' },
+      {
+        label: skip ? t('panel.disk.includeRow') : t('panel.disk.excludeRow'),
+        icon: skip ? <RefreshCw size={14} /> : <EyeOff size={14} />,
+        onClick: () => {
+          // Adding goes to this server's list: the global one is for paths that
+          // are never worth walking anywhere, and that is a decision the
+          // exclusions dialog asks for explicitly. Removing clears both.
+          if (skip) {
+            if (serverExcluded.has(abs)) {
+              const next = new Set(serverExcluded)
+              next.delete(abs)
+              setServerExcluded(next)
+              saveList(serverExclusionsKey(serverKey), next)
+            }
+            if (globalExcluded.has(abs)) {
+              const next = new Set(globalExcluded)
+              next.delete(abs)
+              setGlobalExcluded(next)
+              saveList(GLOBAL_EXCLUSIONS_KEY, next)
+            }
+            return
+          }
+          const next = new Set(serverExcluded)
+          next.add(abs)
+          setServerExcluded(next)
+          saveList(serverExclusionsKey(serverKey), next)
+        }
+      }
+    ]
   }
 
   // Right-click acts on the whole selection when it lands inside it, and on
@@ -1813,279 +2017,54 @@ function RealSftp({
       }}
       onDrop={onDrop}
     >
-      <div className="sftp-toolbar">
-      <div className="viewbar">
-        <button className="icon-btn" onClick={() => void list(treeRoot)} title={t('panel.files.root')}>
-          <Home size={15} />
-        </button>
-        {/* Click the trail to type a path.
-            Crumbs are for walking a tree you are exploring; an administrator
-            who already knows they want /etc/postgresql should not have to walk
-            there. Editing turns the same strip into a field, which is where
-            everyone looks for it — the address bar of a browser, the path bar
-            of a file manager. */}
-        {editingPath === null ? (
-          <div
-            className="row"
-            style={{ gap: 2, flex: 1, overflow: 'hidden', cursor: 'text' }}
-            title={t('panel.files.typePath')}
-            onClick={() => setEditingPath(path)}
+      <div className="sftp-workspace">
+        <div className="sftp-tree-pane" style={{ width: treeWidth }}>
+          <aside
+            className="sftp-tree"
+            aria-label={t('panel.files.tree')}
           >
-            {parts.map((p, i) => (
-              <span key={i} className="row" style={{ gap: 2 }}>
-                <ChevronRight size={13} className="faint" />
-                <button
-                  className="btn ghost sm"
-                  onClick={(ev) => {
-                    ev.stopPropagation()
-                    void list(crumbPath(i + 1))
-                  }}
-                >
-                  {p}
-                </button>
-              </span>
-            ))}
-            {parts.length === 0 && <span className="faint mono">{pathNorm === '/' ? '/' : pathNorm}</span>}
-          </div>
-        ) : (
-          <input
-            className="input mono"
-            style={{ flex: 1 }}
-            autoFocus
-            aria-label={t('panel.files.pathLabel')}
-            value={editingPath}
-            // Typing a path is nearly always replacing the whole of it: the
-            // click that opened this came from a strip, not from a place in
-            // the text, and a caret parked at the end means "backspace the
-            // folder you just escaped" for anyone who starts typing. Select it
-            // all so the first keystroke — or Delete — clears the field.
-            onFocus={(ev) => ev.currentTarget.select()}
-            onChange={(ev) => setEditingPath(ev.target.value)}
-            onKeyDown={(ev) => {
-              if (ev.key === 'Enter') {
-                const target = editingPath.trim()
-                setEditingPath(null)
-                // A path that does not exist reports itself through the usual
-                // failure banner rather than being validated here, so the
-                // message says what the server said.
-                if (target !== '') {
-                  const absolute = /^[A-Za-z]:[\\/]/.test(target) || target.startsWith('/')
-                  void list(absolute ? normPath(target) : `/${target}`)
-                }
-              }
-              if (ev.key === 'Escape') setEditingPath(null)
-            }}
-            onBlur={() => setEditingPath(null)}
-          />
-        )}
-        {/* The filter sits in the same row as the path and the actions, so the
-            dock keeps its height for the listing itself. */}
-        <div className="sftp-filter">
-          <Search size={13} className="faint" />
-          <input
-            className="input"
-            placeholder={t('panel.files.filter')}
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-        </div>
-        {/* Follow the terminal.
-            Three visual states, not two. `active` means a directory is
-            actually arriving; a link that is on but has heard nothing is lit
-            no differently from one that is off, because a control that looks
-            on and does nothing is the defect this path exists to fix.
-
-            Not `disabled` when following is impossible: a disabled button
-            swallows the click and the explanation with it. `aria-disabled`
-            plus the muted styling says the same thing to a screen reader and
-            to the eye, and the click still lands — on the reason, and on the
-            one setting that fixes it. */}
-        <button
-          className={clsx('icon-btn', following && 'active')}
-          style={follow.can ? undefined : { opacity: 0.45 }}
-          aria-disabled={!follow.can}
-          aria-label={t('panel.files.follow.label')}
-          aria-pressed={follow.can ? linked : undefined}
-          title={
-            !follow.can
-              ? follow.why
-              : !linked
-                ? canAsk && !termCwd
-                  ? t('panel.files.follow.linkAndAsk')
-                  : t('panel.files.follow.link')
-                : termCwd
-                  ? t('panel.files.follow.following', { cwd: termCwd })
-                  : canAsk
-                    ? t('panel.files.follow.ask')
-                    : t('panel.files.follow.unlink', { why: follow.why })
-          }
-          onClick={() => {
-            // A reason on a tooltip is a reason nobody on a keyboard ever
-            // reads, and nobody reads one before clicking anyway. Say it when
-            // they ask for the thing it prevents.
-            if (!follow.can) return toast(follow.why, 'error', follow.fix)
-            const asking = canAsk && !termCwd
-            // Linked to a shell that has not been asked (focus moved, or the
-            // terminal reconnected): the click asks rather than unlinking.
-            if (linked && !asking) return setLinked(false)
-            setLinked(true)
-            if (asking) {
-              ask()
-              toast(t('panel.files.follow.asked'), 'info')
-            } else if (follow.why) toast(follow.why, 'error', follow.fix)
-          }}
-        >
-          <Link2 size={15} />
-        </button>
-        {/* Disk analysis for this folder. Off is the plain browser; on
-            replaces the listing with sizes read by `du` on the host. Icon
-            only, because the toolbar row is already full. */}
-        <button
-          className={clsx('icon-btn', analyzing && 'active')}
-          aria-pressed={analyzing}
-          aria-haspopup="dialog"
-          aria-label={t('panel.files.analyzeDisk')}
-          title={t('panel.files.analyzeDiskHint')}
-          onClick={() => setAnalyzing((v) => !v)}
-          onContextMenu={(ev) => {
-            ev.preventDefault()
-            setExclusionError(null)
-            setExclusionsOpen(true)
-          }}
-        >
-          <HardDrive size={15} />
-        </button>
-        {/* Column picker. The checks decide what is shown; the headers
-            themselves are the drag handles for order. */}
-        <div className="sftp-col-wrap" ref={colPickerRef}>
-          <button
-            ref={colButtonRef}
-            className={clsx('icon-btn', colPicker && 'active')}
-            title={t('panel.files.columns')}
-            aria-label={t('panel.files.columns')}
-            aria-expanded={!!colPicker}
-            onClick={toggleColumnPicker}
-          >
-            <TableProperties size={15} />
-          </button>
-          {colPicker && (
             <div
-              className="sftp-col-popover"
-              role="dialog"
-              aria-label={t('panel.files.columns')}
-              style={{
-                position: 'fixed',
-                left: colPicker.left,
-                top: colPicker.top,
-                maxHeight: Math.max(120, window.innerHeight - colPicker.top - 12),
-                overflowY: 'auto'
-              }}
-            >
-              <div className="sftp-col-title">{t('panel.files.columns')}</div>
-              {COLUMN_DEFS.map((column) => (
-                <label key={column.id} className="sftp-col-option">
-                  <input
-                    type="checkbox"
-                    checked={columns.visible.has(column.id)}
-                    disabled={column.id === 'name'}
-                    onChange={() => toggleColumn(column.id)}
-                  />
-                  <span>{t(column.label)}</span>
-                </label>
-              ))}
-              <div className="sftp-col-hint">{t('panel.files.columnsHint')}</div>
-            </div>
-          )}
-        </div>
-      </div>
-
-      {progress && (
-        <div className="row" style={{ marginBottom: queue.length ? 4 : 12, gap: 10 }}>
-          {progress.direction === 'down' ? (
-            <Download size={14} className="faint" aria-label={t('panel.files.downloading')} />
-          ) : (
-            <Upload size={14} className="faint" aria-label={t('panel.files.uploading')} />
-          )}
-          <span className="faint" style={{ fontSize: 12, whiteSpace: 'nowrap' }}>
-            {progress.name}
-            {progress.count > 1 ? ` · ${progress.index}/${progress.count}` : ''}
-            {progress.total ? ` · ${bytes(progress.transferred)} / ${bytes(progress.total)}` : ''}
-          </span>
-          <div className="bar" style={{ flex: 1 }}>
-            <span
-              style={{
-                width: `${progress.total ? Math.round((progress.transferred / progress.total) * 100) : 0}%`
-              }}
-            />
-          </div>
-          <button className="btn ghost sm" disabled={cancelling} onClick={cancelTransfer}>
-            {cancelling ? t('panel.files.cancelling') : t('common.cancel')}
-          </button>
-        </div>
-      )}
-
-      {queue.length > 0 && (
-        <div className="row faint" style={{ marginBottom: 12, gap: 10, fontSize: 'var(--fs-caption)' }} data-testid="transfer-queue">
-          <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-            {t('panel.files.queued', { count: queue.length, names: queueNames(queue) })}
-          </span>
-          <button className="btn ghost sm" onClick={() => setQueue([])}>
-            {t('panel.files.clearQueue')}
-          </button>
-        </div>
-      )}
-      </div>
-
-      <div className="sftp-main">
-        <aside
-          className="sftp-tree"
-          aria-label={t('panel.files.tree')}
-          style={{ width: treeWidth }}
-        >
-          <div
-            className={clsx('sftp-tree-row', samePath(treeRoot, path, treeCase) && 'active')}
-            style={{ paddingLeft: 6 }}
-            title={treeRoot}
-            role="button"
-            tabIndex={0}
-            onClick={() => {
-              setTreeOpen((prev) => new Set(prev).add(treeRoot))
-              void list(treeRoot)
-            }}
-            onKeyDown={(ev) => {
-              if (ev.key === 'Enter' || ev.key === ' ') {
-                ev.preventDefault()
+              className={clsx('sftp-tree-row', samePath(treeRoot, path, treeCase) && 'active')}
+              style={{ paddingLeft: 6 }}
+              title={treeRoot}
+              role="button"
+              tabIndex={0}
+              onClick={() => {
                 setTreeOpen((prev) => new Set(prev).add(treeRoot))
                 void list(treeRoot)
-              }
-            }}
-          >
-            <button
-              className="sftp-tree-chev"
-              aria-label={t('panel.files.treeToggle')}
-              onClick={(ev) => {
-                ev.stopPropagation()
-                toggleTree(treeRoot)
+              }}
+              onKeyDown={(ev) => {
+                if (ev.key === 'Enter' || ev.key === ' ') {
+                  ev.preventDefault()
+                  setTreeOpen((prev) => new Set(prev).add(treeRoot))
+                  void list(treeRoot)
+                }
               }}
             >
-              <ChevronRight
-                size={12}
-                style={{
-                  transform: treeOpen.has(treeRoot) ? 'rotate(90deg)' : undefined,
-                  transition: 'transform 120ms ease'
+              <button
+                className="sftp-tree-chev"
+                aria-label={t('panel.files.treeToggle')}
+                onClick={(ev) => {
+                  ev.stopPropagation()
+                  toggleTree(treeRoot)
                 }}
-              />
-            </button>
-            <Home size={13} className="faint" style={{ flex: 'none' }} />
-            <span className="sftp-tree-name">{rootLabel(treeRoot)}</span>
-          </div>
-          {treeOpen.has(treeRoot) && renderBranch(treeRoot, 1)}
-          {treeOpen.has(treeRoot) && treeLoading.has(treeRoot) && (
-            <div className="sftp-tree-note">{t('panel.files.treeLoading')}</div>
-          )}
-        </aside>
-        {/* Drag to give the tree more room for deep paths, or less for a
-            listing that needs the width; double-click restores the default. */}
+              >
+                <ChevronRight
+                  size={12}
+                  style={{
+                    transform: treeOpen.has(treeRoot) ? 'rotate(90deg)' : undefined,
+                    transition: 'transform 120ms ease'
+                  }}
+                />
+              </button>
+              <span className="sftp-tree-name">{rootLabel(treeRoot)}</span>
+            </div>
+            {treeOpen.has(treeRoot) && renderBranch(treeRoot, 1)}
+            {treeOpen.has(treeRoot) && treeLoading.has(treeRoot) && (
+              <div className="sftp-tree-note">{t('panel.files.treeLoading')}</div>
+            )}
+          </aside>
+        </div>
         <div
           className="sftp-tree-handle"
           role="separator"
@@ -2095,226 +2074,471 @@ function RealSftp({
           onMouseDown={onTreeHandleDown}
           onDoubleClick={() => setTreeWidth(210)}
         />
-        <div
-          className="sftp-list"
-          ref={listRef}
-          onContextMenu={(ev) => {
-            // Rows call stopPropagation, so anything that reaches here is the
-            // blank part of the listing (or its header): offer a re-read.
-            ev.preventDefault()
-            setBlankCtx({ x: ev.clientX, y: ev.clientY })
-          }}
-        >
-
-      {analyzing ? (
-        <DiskUsageView
-          server={server}
-          root={path}
-          query={query}
-          excluded={excluded}
-          onRowMenu={(entry, depth, ev) => {
-            ev.preventDefault()
-            ev.stopPropagation()
-            if (depth === 0) {
-              const match = entries.find((x) => x.name === entry.name)
-              if (match) openContextMenu(match, ev)
-              return
-            }
-            // Not a child of the open directory: the folder menu is relative to
-            // that directory, so only the background menu makes sense here.
-            setBlankCtx({ x: ev.clientX, y: ev.clientY })
-          }}
-        />
-      ) : (
-        <>
-      {loading && (
-        <div className="empty" style={{ height: 200 }}>
-          <Loader2 size={22} className="spin" />
-          <p>{t('panel.files.loadingPath', { path })}</p>
-        </div>
-      )}
-
-      {error && !loading && (
-        <div className="empty" style={{ height: 220 }}>
-          <div className="empty-icon" style={{ color: 'var(--danger)' }}>
-            <AlertTriangle size={22} />
-          </div>
-          <h3>{error.message}</h3>
-          {error.detail && error.detail !== error.message && (
-            <p className="mono selectable" style={{ fontSize: 11 }}>
-              {error.detail}
-            </p>
-          )}
-          <div className="row" style={{ gap: 8 }}>
-            {error.fix && (
-              <button className="btn primary" onClick={error.fix.run}>
-                {error.fix.label}
+        <div className="sftp-pane">
+          <div className="sftp-toolbar">
+            {parent !== null && (
+              <button
+                className="icon-btn"
+                title={t('panel.files.parentDir')}
+                aria-label={t('panel.files.parentDir')}
+                onClick={() => void list(parent as string)}
+              >
+                <ArrowLeft size={15} />
               </button>
             )}
-            <button className="btn" onClick={error.retry.run}>
-              <RefreshCw size={14} /> {error.retry.label}
-            </button>
-          </div>
-        </div>
-      )}
 
-      {!loading && !error && (
-        <table className="table sftp-table" style={{ width: tableWidth }}>
-          <colgroup>
-            {shownCols.map((id) => (
-              <col key={id} style={{ width: columnWidth(id) }} />
-            ))}
-          </colgroup>
-          <thead>
-            <tr>
-              {shownCols.map((id) => (
-                <th
-                  key={id}
-                  className={clsx(id === 'name' && 'col-name', draggingCol === id && 'dragging')}
-                  draggable
-                  aria-sort={
-                    sort?.key === id ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'
-                  }
-                  title={t('panel.files.columnDrag')}
-                  onClick={() => {
-                    if (sortDrag.current) {
-                      sortDrag.current = false
-                      return
+            {/* Click the trail to type a path.
+              Crumbs are for walking a tree you are exploring; an administrator who
+              already knows they want /etc/postgresql should not have to walk there.
+              Editing turns the same strip into a field, which is where everyone looks
+              for it — the address bar of a browser, the path bar of a file manager. */}
+            {editingPath === null ? (
+              <div
+                className="row"
+                style={{ gap: 2, flex: 1, overflow: 'hidden', cursor: 'text' }}
+                title={t('panel.files.typePath')}
+                onClick={() => setEditingPath(path)}
+              >
+                {parts.map((p, i) => (
+                  <span key={i} className="row" style={{ gap: 2 }}>
+                    <ChevronRight size={13} className="faint" />
+                    <button
+                      className="btn ghost sm"
+                      onClick={(ev) => {
+                        ev.stopPropagation()
+                        void list(crumbPath(i + 1))
+                      }}
+                    >
+                      {p}
+                    </button>
+                  </span>
+                ))}
+                {parts.length === 0 && <span className="faint mono">{pathNorm === '/' ? '/' : pathNorm}</span>}
+              </div>
+            ) : (
+              <input
+                className="input mono sftp-path-field"
+                autoFocus
+                aria-label={t('panel.files.pathLabel')}
+                value={editingPath}
+                // Typing a path is nearly always replacing the whole of it: the
+                // click that opened this came from a strip, not from a place in
+                // the text, and a caret parked at the end means "backspace the
+                // folder you just escaped" for anyone who starts typing. Select it
+                // all so the first keystroke — or Delete — clears the field.
+                onFocus={(ev) => ev.currentTarget.select()}
+                onChange={(ev) => setEditingPath(ev.target.value)}
+                onKeyDown={(ev) => {
+                  if (ev.key === 'Enter') {
+                    const target = editingPath.trim()
+                    setEditingPath(null)
+                    // A path that does not exist reports itself through the usual
+                    // failure banner rather than being validated here, so the
+                    // message says what the server said.
+                    if (target !== '') {
+                      const absolute = /^[A-Za-z]:[\\/]/.test(target) || target.startsWith('/')
+                      void list(absolute ? normPath(target) : `/${target}`)
                     }
-                    toggleSort(id)
-                  }}
-                  onDragStart={(ev) => {
-                    sortDrag.current = true
-                    ev.dataTransfer.effectAllowed = 'move'
-                    ev.dataTransfer.setData('text/plain', id)
-                    setDraggingCol(id)
-                  }}
-                  onDragOver={(ev) => {
-                    ev.preventDefault()
-                    ev.dataTransfer.dropEffect = 'move'
-                  }}
-                  onDrop={(ev) => {
-                    ev.preventDefault()
-                    const from = (ev.dataTransfer.getData('text/plain') || draggingCol) as ColumnId
-                    if (from) moveColumn(from, id)
-                    setDraggingCol(null)
-                  }}
-                  onDragEnd={() => {
-                    setDraggingCol(null)
-                    window.setTimeout(() => {
-                      sortDrag.current = false
-                    }, 50)
+                  }
+                  if (ev.key === 'Escape') setEditingPath(null)
+                }}
+                onBlur={() => setEditingPath(null)}
+              />
+            )}
+            <div className="sftp-filter">
+              <Search size={13} className="faint" />
+              <input
+                className="input"
+                placeholder={t('panel.files.filter')}
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+            </div>
+            {/* Follow the terminal.
+                Three visual states, not two. `active` means a directory is
+                actually arriving; a link that is on but has heard nothing is lit
+                no differently from one that is off, because a control that looks
+                on and does nothing is the defect this path exists to fix.
+
+                Not `disabled` when following is impossible: a disabled button
+                swallows the click and the explanation with it. `aria-disabled`
+                plus the muted styling says the same thing to a screen reader and
+                to the eye, and the click still lands — on the reason, and on the
+                one setting that fixes it. */}
+            <button
+              className={clsx('icon-btn', following && 'active')}
+              style={follow.can ? undefined : { opacity: 0.45 }}
+              aria-disabled={!follow.can}
+              aria-label={t('panel.files.follow.label')}
+              aria-pressed={follow.can ? linked : undefined}
+              title={
+                !follow.can
+                  ? follow.why
+                  : !linked
+                    ? canAsk && !termCwd
+                      ? t('panel.files.follow.linkAndAsk')
+                      : t('panel.files.follow.link')
+                    : termCwd
+                      ? t('panel.files.follow.following', { cwd: termCwd })
+                      : canAsk
+                        ? t('panel.files.follow.ask')
+                        : t('panel.files.follow.unlink', { why: follow.why })
+              }
+              onClick={() => {
+                // A reason on a tooltip is a reason nobody on a keyboard ever
+                // reads, and nobody reads one before clicking anyway. Say it when
+                // they ask for the thing it prevents.
+                if (!follow.can) return toast(follow.why, 'error', follow.fix)
+                const asking = canAsk && !termCwd
+                // Linked to a shell that has not been asked (focus moved, or the
+                // terminal reconnected): the click asks rather than unlinking.
+                if (linked && !asking) return setLinked(false)
+                setLinked(true)
+                if (asking) {
+                  ask()
+                  toast(t('panel.files.follow.asked'), 'info')
+                } else if (follow.why) toast(follow.why, 'error', follow.fix)
+              }}
+            >
+              <Link2 size={15} />
+            </button>
+            {/* Disk analysis for this folder. Off is the plain browser; on adds a
+                share column to the same listing, measured on the host. Icon only,
+                because the toolbar row is already full. */}
+            <button
+              className={clsx('icon-btn', analyzing && 'active')}
+              aria-pressed={analyzing}
+              aria-haspopup="dialog"
+              aria-label={t('panel.files.analyzeDisk')}
+              title={
+                analyzing && disk.pending > 0
+                  ? t('panel.disk.progress', { done: Math.max(0, disk.total - disk.pending), total: disk.total })
+                  : t('panel.files.analyzeDiskHint')
+              }
+              onClick={() => setAnalyzing((v) => !v)}
+              onContextMenu={(ev) => {
+                ev.preventDefault()
+                setExclusionError(null)
+                setExclusionsOpen(true)
+              }}
+            >
+              <HardDrive size={15} />
+            </button>
+            {/* Column picker. The checks decide what is shown; the headers
+                themselves are the drag handles for order. */}
+            <div className="sftp-col-wrap" ref={colPickerRef}>
+              <button
+                ref={colButtonRef}
+                className={clsx('icon-btn', colPicker && 'active')}
+                title={t('panel.files.columns')}
+                aria-label={t('panel.files.columns')}
+                aria-expanded={!!colPicker}
+                onClick={toggleColumnPicker}
+              >
+                <TableProperties size={15} />
+              </button>
+              {colPicker && (
+                <div
+                  className="sftp-col-popover"
+                  role="dialog"
+                  aria-label={t('panel.files.columns')}
+                  style={{
+                    position: 'fixed',
+                    left: colPicker.left,
+                    top: colPicker.top,
+                    maxHeight: Math.max(120, window.innerHeight - colPicker.top - 12),
+                    overflowY: 'auto'
                   }}
                 >
-                  <span className="sftp-col-label">
-                    {t((COLUMN_LABEL.get(id) ?? id) as MessageKey)}
-                    {sort?.key === id &&
-                      (sort.dir === 'asc' ? <ArrowUp size={12} /> : <ArrowDown size={12} />)}
-                  </span>
-                  <span
-                    className="sftp-col-resize"
-                    aria-hidden="true"
-                    onClick={(ev) => ev.stopPropagation()}
-                    onMouseDown={(ev) => {
-                      ev.preventDefault()
-                      ev.stopPropagation()
-                      const startX = ev.clientX
-                      const startWidth = (ev.currentTarget.parentElement as HTMLElement)
-                        .getBoundingClientRect().width
-                      const move = (e: MouseEvent): void =>
-                        setColumnWidth(id, startWidth + e.clientX - startX)
-                      const up = (): void => {
-                        document.removeEventListener('mousemove', move)
-                        document.removeEventListener('mouseup', up)
-                        persistColumnWidths()
-                      }
-                      document.addEventListener('mousemove', move)
-                      document.addEventListener('mouseup', up)
-                    }}
-                  />
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {upRow && (
-              <tr
-                key=".."
-                style={{ cursor: 'pointer' }}
-                onDoubleClick={() => void list(parent as string)}
-                data-testid="parent-row"
-              >
-                <td>
-                  <span className="row" style={{ gap: 8 }} onClick={() => void list(parent as string)}>
-                    <CornerLeftUp size={15} style={{ color: 'var(--text-faint)' }} />
-                    <span className="mono">..</span>
-                    <span className="faint" style={{ fontSize: 11 }}>
-                      {t('panel.files.parentDir')}
-                    </span>
-                  </span>
-                </td>
-                {shownCols.slice(1).map((id) => (
-                  <td key={id} />
-                ))}
-              </tr>
-            )}
-            {ordered.slice(0, shownLimit).map((e) => (
-              <tr
-                key={e.name}
-                className={clsx(selected.has(e.name) && 'selected')}
-                style={{ cursor: 'pointer' }}
-                aria-selected={selected.has(e.name)}
-                onClick={(ev) => selectRow(e, ev)}
-                onDoubleClick={() => open(e)}
-                onContextMenu={(ev) => openContextMenu(e, ev)}
-              >
-                {shownCols.map((id) => (
-                  <td key={id} className={columnClass(id)}>
-                    {renderCell(id, e)}
-                  </td>
-                ))}
-              </tr>
-            ))}
-            {ordered.length > shownLimit && (
-              <tr>
-                <td colSpan={shownCols.length} style={{ padding: 8, textAlign: 'center' }}>
-                  <button
-                    className="btn sm"
-                    onClick={() => setShownLimit((n) => n + PAGE_ROWS)}
-                  >
-                    {t('panel.files.showMore', { count: ordered.length - shownLimit })}
-                  </button>
-                </td>
-              </tr>
-            )}
-            {visible.length === 0 && (
-              <tr>
-                {/* Inside a table cell, so the compact variant: same three
-                    parts as every other empty state, no glyph tile. It also
-                    now distinguishes a directory with nothing in it from a
-                    filter that matched nothing, which read identically. */}
-                <td colSpan={shownCols.length} style={{ padding: 0 }}>
-                  <EmptyState
-                    compact
-                    title={query ? t('panel.files.noMatchTitle') : t('panel.files.emptyTitle')}
-                    message={
-                      query
-                        ? t('panel.files.noMatchMessage', { query })
-                        : t('panel.files.emptyMessage')
-                    }
-                  />
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      )}
-        </>
-      )}
+                  <div className="sftp-col-title">{t('panel.files.columns')}</div>
+                  {COLUMN_DEFS.map((column) => {
+                    // The analysis columns are not a choice here: they appear with
+                    // the analyse button and leave with it. Listing them as
+                    // checked and greyed says why, rather than hiding them and
+                    // leaving the columns unexplained.
+                    const analysis = ANALYSIS_COLUMNS.has(column.id)
+                    return (
+                      <label
+                        key={column.id}
+                        className={clsx('sftp-col-option', analysis && 'locked')}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={columns.visible.has(column.id)}
+                          disabled={column.id === 'name' || analysis}
+                          onChange={() => toggleColumn(column.id)}
+                        />
+                        <span>{t(column.label)}</span>
+                        {analysis && (
+                          <span className="faint sftp-col-tag">{t('panel.disk.autoColumn')}</span>
+                        )}
+                      </label>
+                    )
+                  })}
+                  <div className="sftp-col-hint">{t('panel.files.columnsHint')}</div>
+                </div>
+              )}
+            </div>
+          </div>
+          {progress && (
+            <div className="row" style={{ marginBottom: queue.length ? 4 : 12, gap: 10 }}>
+              {progress.direction === 'down' ? (
+                <Download size={14} className="faint" aria-label={t('panel.files.downloading')} />
+              ) : (
+                <Upload size={14} className="faint" aria-label={t('panel.files.uploading')} />
+              )}
+              <span className="faint" style={{ fontSize: 12, whiteSpace: 'nowrap' }}>
+                {progress.name}
+                {progress.count > 1 ? ` · ${progress.index}/${progress.count}` : ''}
+                {progress.total ? ` · ${bytes(progress.transferred)} / ${bytes(progress.total)}` : ''}
+              </span>
+              <div className="bar" style={{ flex: 1 }}>
+                <span
+                  style={{
+                    width: `${progress.total ? Math.round((progress.transferred / progress.total) * 100) : 0}%`
+                  }}
+                />
+              </div>
+              <button className="btn ghost sm" disabled={cancelling} onClick={cancelTransfer}>
+                {cancelling ? t('panel.files.cancelling') : t('common.cancel')}
+              </button>
+            </div>
+          )}
+
+          {queue.length > 0 && (
+            <div className="row faint" style={{ marginBottom: 12, gap: 10, fontSize: 'var(--fs-caption)' }} data-testid="transfer-queue">
+              <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {t('panel.files.queued', { count: queue.length, names: queueNames(queue) })}
+              </span>
+              <button className="btn ghost sm" onClick={() => setQueue([])}>
+                {t('panel.files.clearQueue')}
+              </button>
+            </div>
+          )}
+
+            <div
+              // The analysis tightens the columns because it adds one more to the
+              // same width; the class is what the stylesheet keys that on.
+              className={clsx('sftp-list', analyzing && 'analyzing')}
+              ref={listRef}
+              onContextMenu={(ev) => {
+                // Rows call stopPropagation, so anything that reaches here is the
+                // blank part of the listing (or its header): offer a re-read.
+                ev.preventDefault()
+                setBlankCtx({ x: ev.clientX, y: ev.clientY })
+              }}
+            >
+
+          {loading && (
+                <div className="empty" style={{ height: 200 }}>
+                  <Loader2 size={22} className="spin" />
+                  <p>{t('panel.files.loadingPath', { path })}</p>
+                </div>
+              )}
+
+              {error && !loading && (
+                <div className="empty" style={{ height: 220 }}>
+                  <div className="empty-icon" style={{ color: 'var(--danger)' }}>
+                    <AlertTriangle size={22} />
+                  </div>
+                  <h3>{error.message}</h3>
+                  {error.detail && error.detail !== error.message && (
+                    <p className="mono selectable" style={{ fontSize: 11 }}>
+                      {error.detail}
+                    </p>
+                  )}
+                  <div className="row" style={{ gap: 8 }}>
+                    {error.fix && (
+                      <button className="btn primary" onClick={error.fix.run}>
+                        {error.fix.label}
+                      </button>
+                    )}
+                    <button className="btn" onClick={error.retry.run}>
+                      <RefreshCw size={14} /> {error.retry.label}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {!loading && !error && (
+                <table className="table sftp-table" style={{ width: tableWidth }}>
+                  <colgroup>
+                    {shownCols.map((id) => (
+                      <col key={id} style={{ width: columnWidth(id) }} />
+                    ))}
+                  </colgroup>
+                  <thead>
+                    <tr>
+                      {shownCols.map((id) => (
+                        <th
+                          key={id}
+                          className={clsx(id === 'name' && 'col-name', draggingCol === id && 'dragging')}
+                          draggable
+                          aria-sort={
+                            sort?.key === id ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'
+                          }
+                          title={t('panel.files.columnDrag')}
+                          onClick={() => {
+                            if (sortDrag.current) {
+                              sortDrag.current = false
+                              return
+                            }
+                            toggleSort(id)
+                          }}
+                          onDragStart={(ev) => {
+                            sortDrag.current = true
+                            ev.dataTransfer.effectAllowed = 'move'
+                            ev.dataTransfer.setData('text/plain', id)
+                            setDraggingCol(id)
+                          }}
+                          onDragOver={(ev) => {
+                            ev.preventDefault()
+                            ev.dataTransfer.dropEffect = 'move'
+                          }}
+                          onDrop={(ev) => {
+                            ev.preventDefault()
+                            const from = (ev.dataTransfer.getData('text/plain') || draggingCol) as ColumnId
+                            if (from) moveColumn(from, id)
+                            setDraggingCol(null)
+                          }}
+                          onDragEnd={() => {
+                            setDraggingCol(null)
+                            window.setTimeout(() => {
+                              sortDrag.current = false
+                            }, 50)
+                          }}
+                        >
+                          <span className="sftp-col-label">
+                            {t((COLUMN_HEADER.get(id) ?? COLUMN_LABEL.get(id) ?? id) as MessageKey)}
+                            {sort?.key === id &&
+                              (sort.dir === 'asc' ? <ArrowUp size={12} /> : <ArrowDown size={12} />)}
+                            {/* What the analysis found, on the column it is
+                                about: the total the shares divide, or how far
+                                the walk has got. A strip of its own above the
+                                table added a row that pushed the listing down
+                                every time the button was pressed. */}
+                            {id === 'share' && analyzing && (
+                              <button
+                                className={clsx('disk-head-note', disk.error && 'error')}
+                                title={
+                                  disk.error
+                                    ? t('panel.disk.error', { error: disk.error })
+                                    : disk.pending > 0
+                                      ? t('panel.disk.progress', {
+                                          done: Math.max(0, disk.total - disk.pending),
+                                          total: disk.total
+                                        })
+                                      : t('panel.disk.rescan')
+                                }
+                                onClick={(ev) => {
+                                  ev.stopPropagation()
+                                  disk.rescan()
+                                }}
+                                onMouseDown={(ev) => ev.stopPropagation()}
+                              >
+                                {disk.error ? (
+                                  <AlertTriangle size={11} />
+                                ) : disk.pending > 0 ? (
+                                  <Loader2 size={11} className="spin" />
+                                ) : null}
+                                {disk.error
+                                  ? '!'
+                                  : disk.pending > 0
+                                    ? `${disk.total - disk.pending}/${disk.total}`
+                                    : bytes(folderTotal)}
+                              </button>
+                            )}
+                          </span>
+                          <span
+                            className="sftp-col-resize"
+                            aria-hidden="true"
+                            onClick={(ev) => ev.stopPropagation()}
+                            onMouseDown={(ev) => {
+                              ev.preventDefault()
+                              ev.stopPropagation()
+                              const startX = ev.clientX
+                              const startWidth = (ev.currentTarget.parentElement as HTMLElement)
+                                .getBoundingClientRect().width
+                              const move = (e: MouseEvent): void =>
+                                setColumnWidth(id, startWidth + e.clientX - startX)
+                              const up = (): void => {
+                                document.removeEventListener('mousemove', move)
+                                document.removeEventListener('mouseup', up)
+                                persistColumnWidths()
+                              }
+                              document.addEventListener('mousemove', move)
+                              document.addEventListener('mouseup', up)
+                            }}
+                          />
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {ordered.slice(0, shownLimit).map((e) => (
+                      <tr
+                        key={e.name}
+                        className={clsx(selected.has(e.name) && 'selected', analyzing && isExcluded(e) && 'excluded')}
+                        style={{ cursor: 'pointer' }}
+                        aria-selected={selected.has(e.name)}
+                        onClick={(ev) => selectRow(e, ev)}
+                        onDoubleClick={() => open(e)}
+                        onContextMenu={(ev) => openContextMenu(e, ev)}
+                      >
+                        {shownCols.map((id) => (
+                          <td key={id} className={columnClass(id)}>
+                            {renderCell(id, e)}
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                    {ordered.length > shownLimit && (
+                      <tr>
+                        <td colSpan={shownCols.length} style={{ padding: 8, textAlign: 'center' }}>
+                          <button
+                            className="btn sm"
+                            onClick={() => setShownLimit((n) => n + PAGE_ROWS)}
+                          >
+                            {t('panel.files.showMore', { count: ordered.length - shownLimit })}
+                          </button>
+                        </td>
+                      </tr>
+                    )}
+                    {visible.length === 0 && (
+                      <tr>
+                        {/* Inside a table cell, so the compact variant: same three
+                            parts as every other empty state, no glyph tile. It also
+                            now distinguishes a directory with nothing in it from a
+                            filter that matched nothing, which read identically. */}
+                        <td colSpan={shownCols.length} style={{ padding: 0 }}>
+                          <EmptyState
+                            compact
+                            title={query ? t('panel.files.noMatchTitle') : t('panel.files.emptyTitle')}
+                            message={
+                              query
+                                ? t('panel.files.noMatchMessage', { query })
+                                : t('panel.files.emptyMessage')
+                            }
+                          />
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              )}
+            </div>
         </div>
       </div>
 
-      {ctx && <ContextMenu x={ctx.x} y={ctx.y} entries={menu(ctx.names)} onClose={() => setCtx(null)} />}
+
+      {ctx && (
+        <ContextMenu
+          x={ctx.x}
+          y={ctx.y}
+          entries={analyzing ? diskMenu(ctx.names) : menu(ctx.names)}
+          onClose={() => setCtx(null)}
+        />
+      )}
 
       {blankCtx && (
         <ContextMenu

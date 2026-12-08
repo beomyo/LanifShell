@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronRight,
   Loader2,
+  Pin,
   RefreshCw,
   Search,
   Skull,
@@ -46,6 +47,7 @@ type SortKey =
   | 'state'
   | 'elapsed'
   | 'command'
+  | 'cwd'
 
 /** Columns whose interesting end is the large one. */
 const NUMERIC: SortKey[] = ['pid', 'ppid', 'cpu', 'mem', 'rss', 'vsz', 'elapsed']
@@ -60,8 +62,47 @@ const SORT_LABEL: Record<SortKey, string> = {
   vsz: 'VSZ',
   state: 'STATE',
   elapsed: 'ELAPSED',
-  command: 'COMMAND'
+  command: 'COMMAND',
+  cwd: 'LOCATION'
 }
+
+/** The table's columns, in draw order. Keyed by sort key so a header is one
+ *  thing rather than a label and a separate width lookup; the expand chevron
+ *  has no key because nothing sorts it. */
+const COLUMN_IDS: SortKey[] = [
+  'pid',
+  'ppid',
+  'user',
+  'cpu',
+  'mem',
+  'rss',
+  'vsz',
+  'state',
+  'elapsed',
+  'command',
+  'cwd'
+]
+
+/** Where a column starts. The narrow numeric ones are sized for their
+ *  contents; the command line and the location split what is left. */
+const DEFAULT_WIDTHS: Record<SortKey, number> = {
+  pid: 62,
+  ppid: 62,
+  user: 90,
+  cpu: 60,
+  mem: 60,
+  rss: 78,
+  vsz: 78,
+  state: 52,
+  elapsed: 84,
+  command: 320,
+  cwd: 240
+}
+const MIN_COLUMN_WIDTH = 44
+/** The chevron column is not resizable: it is one glyph. */
+const EXPAND_WIDTH = 22
+const WIDTHS_KEY = 'lanifshell.processes.widths'
+const PIN_KEY = 'lanifshell.processes.pinned'
 
 const HIDE_SYSTEM_KEY = 'lanifshell.processes.hideSystem'
 const SORT_KEY = 'lanifshell.processes.sort'
@@ -76,6 +117,26 @@ function readBool(key: string, fallback: boolean): boolean {
     return v === null ? fallback : v === '1'
   } catch {
     return fallback
+  }
+}
+
+/** Dragged column widths, clamped and keyed to columns that still exist. */
+function readWidths(): Partial<Record<SortKey, number>> {
+  try {
+    const raw = localStorage.getItem(WIDTHS_KEY)
+    if (!raw) return {}
+    const parsed: unknown = JSON.parse(raw)
+    if (!parsed || typeof parsed !== 'object') return {}
+    const widths: Partial<Record<SortKey, number>> = {}
+    for (const id of COLUMN_IDS) {
+      const w = (parsed as Record<string, unknown>)[id]
+      if (typeof w === 'number' && Number.isFinite(w)) {
+        widths[id] = Math.max(MIN_COLUMN_WIDTH, Math.round(w))
+      }
+    }
+    return widths
+  } catch {
+    return {}
   }
 }
 
@@ -110,6 +171,11 @@ function compare(a: RemoteProcess, b: RemoteProcess, key: SortKey): number {
       return a.user.localeCompare(b.user)
     case 'command':
       return a.command.localeCompare(b.command)
+    case 'cwd':
+      // A process whose location the host would not report sorts as an empty
+      // string: first ascending, last descending, and never interleaved with
+      // real paths by accident.
+      return (a.cwd ?? '').localeCompare(b.cwd ?? '')
   }
 }
 
@@ -153,10 +219,29 @@ export function ProcessPanel({
   })
   const [desc, setDesc] = useState(() => readBool(SORT_DESC_KEY, true))
   const [hideSystem, setHideSystem] = useState(() => readBool(HIDE_SYSTEM_KEY, false))
+  /**
+   * A pinned table stops reading.
+   *
+   * The poll is three seconds, which is right for watching a host and wrong for
+   * reading one: a row can be gone by the time the pointer reaches it, and the
+   * pid someone was about to kill is not there any more. Pinning is the pause
+   * button for that — the table on screen stays exactly as it is, with the
+   * time it was captured on the foot, until it is unpinned.
+   */
+  const [pinned, setPinned] = useState(() => readBool(PIN_KEY, false))
+  const [widths, setWidths] = useState<Partial<Record<SortKey, number>>>(readWidths)
   const [expanded, setExpanded] = useState<number | null>(null)
   const [nonce, setNonce] = useState(0)
   const [ctx, setCtx] = useState<{ x: number; y: number; proc: RemoteProcess } | null>(null)
   const alive = useRef(true)
+  /**
+   * Whether a pin restored from the last session has had its one read yet.
+   *
+   * A restored pin must not open onto an empty card, so it still reads once and
+   * then holds. Set false when that read finishes — success or failure — so a
+   * host that errors does not quietly keep polling under a pin.
+   */
+  const pendingPinRead = useRef(pinned)
 
   const real = server?.demo === false
 
@@ -177,6 +262,13 @@ export function ProcessPanel({
       // Same.
     }
   }, [sortKey, desc])
+  useEffect(() => {
+    try {
+      localStorage.setItem(PIN_KEY, pinned ? '1' : '0')
+    } catch {
+      // Same.
+    }
+  }, [pinned])
 
   useEffect(() => {
     setData(null)
@@ -187,6 +279,10 @@ export function ProcessPanel({
 
   useEffect(() => {
     if (!server || !real || !visible) return
+    // A pin restored from the last session must not leave an empty card: it
+    // gets one read and then holds. A pin the user just pressed gets none —
+    // there is a table on screen by definition, and freezing it is the point.
+    if (pinned && !pendingPinRead.current) return
     alive.current = true
     let timer: ReturnType<typeof setInterval> | null = null
 
@@ -207,7 +303,10 @@ export function ProcessPanel({
       } catch (e) {
         if (alive.current) setError(e instanceof Error ? e.message : String(e))
       } finally {
-        if (alive.current) setLoading(false)
+        if (alive.current) {
+          setLoading(false)
+          pendingPinRead.current = false
+        }
       }
     }
 
@@ -217,7 +316,10 @@ export function ProcessPanel({
       alive.current = false
       if (timer) clearInterval(timer)
     }
-  }, [server, real, nonce, visible])
+    // `pinned` is a dependency, not a guard inside `read`: releasing the pin
+    // tears this effect down and runs it again, which reads at once rather
+    // than waiting out whatever was left of the interval.
+  }, [server, real, nonce, visible, pinned])
 
   // Classify once per sample rather than inside two filters and a counter.
   const classified = useMemo(
@@ -239,7 +341,8 @@ export function ProcessPanel({
           p.user.toLowerCase().includes(q) ||
           p.state.toLowerCase().includes(q) ||
           p.elapsed.toLowerCase().includes(q) ||
-          p.command.toLowerCase().includes(q)
+          p.command.toLowerCase().includes(q) ||
+          (p.cwd ?? '').toLowerCase().includes(q)
       )
     list.sort((a, b) => (desc ? compare(b, a, sortKey) : compare(a, b, sortKey)))
     return list
@@ -273,6 +376,37 @@ export function ProcessPanel({
     }
   ]
 
+  const columnWidth = (id: SortKey): number =>
+    Math.max(MIN_COLUMN_WIDTH, Math.round(widths[id] ?? DEFAULT_WIDTHS[id]))
+
+  /** Drag a column's right edge. Same gesture as the file browser's. */
+  const startResize = (e: React.MouseEvent, id: SortKey): void => {
+    e.preventDefault()
+    e.stopPropagation()
+    const startX = e.clientX
+    const startWidth = columnWidth(id)
+    let latest: Partial<Record<SortKey, number>> = widths
+    const move = (ev: MouseEvent): void => {
+      const next = { ...latest, [id]: Math.max(MIN_COLUMN_WIDTH, Math.round(startWidth + ev.clientX - startX)) }
+      latest = next
+      setWidths(next)
+    }
+    // Written once the drag ends, not on every mousemove: a drag is dozens of
+    // events and one decision. From the drag's own copy rather than the
+    // render's, which is the state before it began.
+    const up = (): void => {
+      document.removeEventListener('mousemove', move)
+      document.removeEventListener('mouseup', up)
+      try {
+        localStorage.setItem(WIDTHS_KEY, JSON.stringify(latest))
+      } catch {
+        // Private mode or a full quota: the widths still hold for this session.
+      }
+    }
+    document.addEventListener('mousemove', move)
+    document.addEventListener('mouseup', up)
+  }
+
   const pickSort = (key: SortKey): void => {
     if (key === sortKey) setDesc((d) => !d)
     else {
@@ -301,8 +435,19 @@ export function ProcessPanel({
     >
       {label}
       {sortKey === k ? (desc ? ' ▼' : ' ▲') : ''}
+      <span
+        className="pth-resize"
+        aria-hidden="true"
+        onClick={(ev) => ev.stopPropagation()}
+        onMouseDown={(ev) => startResize(ev, k)}
+      />
     </th>
   )
+
+  // The table is exactly as wide as its columns, as in the file browser: a
+  // 100%-wide fixed table hands the leftover back to the columns, which is the
+  // width-absorbing a dragged width must not do.
+  const tableWidth = EXPAND_WIDTH + COLUMN_IDS.reduce((sum, id) => sum + columnWidth(id), 0)
 
   const total = data?.total ?? 0
   const shown = Math.min(rows.length, MAX_ROWS)
@@ -326,10 +471,10 @@ export function ProcessPanel({
             <button
               className="icon-btn"
               onClick={() => setNonce((n) => n + 1)}
-              title={t('processes.remote.refresh')}
-              disabled={loading}
+              title={pinned ? t('processes.remote.unpinTitle') : t('processes.remote.refresh')}
+              disabled={loading || pinned}
             >
-              <RefreshCw size={15} className={loading ? 'spin' : undefined} />
+              <RefreshCw size={15} className={loading && !pinned ? 'spin' : undefined} />
             </button>
           </div>
         )}
@@ -349,6 +494,20 @@ export function ProcessPanel({
             </button>
           )}
           <span className="spacer" />
+          <button
+            className={clsx('btn sm process-pin', pinned && 'active')}
+            onClick={() => {
+              // A read still in flight when the pin goes on is abandoned by the
+              // effect's cleanup, so its spinner would otherwise spin forever.
+              setPinned((v) => !v)
+              setLoading(false)
+            }}
+            title={pinned ? t('processes.remote.unpinTitle') : t('processes.remote.pinTitle')}
+            aria-pressed={pinned}
+          >
+            <Pin size={12} />
+            <span>{t('processes.remote.pin')}</span>
+          </button>
           <label className="process-toggle" title={t('processes.remote.systemHint')}>
             <Switch
               checked={hideSystem}
@@ -418,7 +577,16 @@ export function ProcessPanel({
             )}
             {rows.length > 0 && (
               <div className="process-table-wrap">
-                <table className="process-table">
+                <table className="process-table" style={{ width: tableWidth }}>
+                  {/* Fixed layout plus one width per column is what makes a
+                      dragged width stick; without it the browser re-flows the
+                      columns around their contents and the drag does nothing. */}
+                  <colgroup>
+                    <col style={{ width: EXPAND_WIDTH }} />
+                    {COLUMN_IDS.map((id) => (
+                      <col key={id} style={{ width: columnWidth(id) }} />
+                    ))}
+                  </colgroup>
                   <thead>
                     <tr>
                       <th className="pth narrow" aria-label="expand" />
@@ -432,6 +600,7 @@ export function ProcessPanel({
                       <SortHead label="STATE" k="state" hint={t('panel.processes.hint.state')} />
                       <SortHead label="ELAPSED" k="elapsed" hint={t('panel.processes.hint.elapsed')} />
                       <SortHead label="COMMAND" k="command" hint={t('panel.processes.hint.command')} />
+                      <SortHead label="LOCATION" k="cwd" hint={t('panel.processes.hint.cwd')} />
                     </tr>
                   </thead>
                   <tbody>
@@ -469,10 +638,13 @@ export function ProcessPanel({
                             <td className="pcell mono ellipsis" title={p.command}>
                               {p.command}
                             </td>
+                            <td className="pcell mono ellipsis" title={p.cwd}>
+                              {p.cwd ?? '—'}
+                            </td>
                           </tr>
                           {open && (
                             <tr key={`${p.pid}-detail`} className="process-detail-row">
-                              <td colSpan={11}>
+                              <td colSpan={12}>
                                 <div className="process-detail">
                                   <div>
                                     <span className="faint">PID</span>
@@ -520,6 +692,10 @@ export function ProcessPanel({
                                     <span className="faint">{t('processes.remote.command')}</span>
                                     <span className="mono selectable">{p.command}</span>
                                   </div>
+                                  <div className="wide">
+                                    <span className="faint">{t('processes.remote.cwd')}</span>
+                                    <span className="mono selectable">{p.cwd ?? '—'}</span>
+                                  </div>
                                 </div>
                               </td>
                             </tr>
@@ -533,7 +709,9 @@ export function ProcessPanel({
             )}
             {data && (
               <div className="process-foot faint">
-                {t('processes.remote.updated', { time: new Date(data.capturedAt).toLocaleTimeString() })}
+                {t(pinned ? 'processes.remote.pinnedAt' : 'processes.remote.updated', {
+                  time: new Date(data.capturedAt).toLocaleTimeString()
+                })}
                 {' · '}
                 {t('processes.remote.sortedBy', {
                   column: SORT_LABEL[sortKey]

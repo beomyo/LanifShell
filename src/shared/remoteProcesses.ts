@@ -27,6 +27,15 @@ export interface RemoteProcess {
   elapsed: string
   /** Full command line, one line. */
   command: string
+  /**
+   * The directory the process is working in, when the host said.
+   *
+   * Absent — not empty — when the host could not say: a macOS box has no
+   * `/proc` at all, and on Linux another user's process directory is readable
+   * only as root. The panel draws that as a dash, because "/" would be a claim
+   * about the process that nobody made.
+   */
+  cwd?: string
 }
 
 export interface RemoteProcessesInfo {
@@ -51,11 +60,36 @@ export const MAX_PROCESSES = 2000
  *
  * `args` / `command` is last on purpose: it contains spaces and must be the
  * tail of the line rather than a column.
+ *
+ * The working-directory listing is appended behind a marker, so one round trip
+ * answers both "what is running" and "where is it running from".
  */
+
+/**
+ * Where the working-directory listing starts.
+ *
+ * A section marker rather than a second pass over the same stream: `ls -l`
+ * rows and `ps` rows are both free text, and a command line that happened to
+ * look like a symlink listing would otherwise be read as one. `=` is not
+ * special to the shell in this position, and no `ps` row begins with it.
+ */
+const LOC_MARK = '===OM_PROC_LOC==='
+
 export const PROCESS_LIST_CMD = [
   'LC_ALL=C ps -eww -o pid,ppid,user,pcpu,pmem,rss,vsz,stat,etime,args 2>/dev/null',
   '|| LC_ALL=C ps -axww -o pid,ppid,user,pcpu,pmem,rss,vsz,stat,etime,command 2>/dev/null',
-  '|| LC_ALL=C ps aux 2>/dev/null'
+  '|| LC_ALL=C ps aux 2>/dev/null',
+  `; echo ${LOC_MARK}`,
+  // Every process's working directory in one read: `ls` over the /proc links,
+  // not a `readlink` per pid, which on a host with a thousand processes would
+  // fork a thousand times on every poll of an open monitor.
+  //
+  // Guarded on /proc rather than run unconditionally, because a glob that
+  // matches nothing aborts the command under zsh — and `ssh host 'command'`
+  // runs the user's login shell, which on many servers is zsh. A host without
+  // /proc prints the marker and nothing after it, which parses as "the host
+  // did not report locations" rather than as a failure.
+  '; if [ -d /proc/1 ]; then LC_ALL=C ls -l /proc/[0-9]*/cwd 2>/dev/null; fi'
 ].join(' ')
 
 /** Ten columns, command last. */
@@ -85,6 +119,55 @@ function num(s: string): number {
 }
 
 /**
+ * A path, made safe to render and bounded.
+ *
+ * Unlike `clampText` this does NOT collapse whitespace: two spaces are two
+ * spaces in a directory name, and a path printed with one of them is a path
+ * that does not exist. Control characters are still replaced — this string is
+ * drawn in a panel, and the remote host chose it.
+ */
+function clampPath(s: string, max = 1024): string {
+  let clean = ''
+  for (const ch of s) {
+    const code = ch.codePointAt(0) ?? 0
+    clean += code < 32 || code === 127 ? ' ' : ch
+  }
+  return clean.length > max ? `${clean.slice(0, max)}…` : clean
+}
+
+/**
+ * One `ls -l` line for a process's working directory:
+ *
+ *   lrwxrwxrwx 1 alice alice 0 Dec  8 15:53 /proc/4242/cwd -> /srv/app
+ *
+ * The pid comes from the link's own path, and the target runs to the end of the
+ * line — the leftmost `/proc/` is the link, so a target that itself contains
+ * `/proc/…/cwd` cannot be mistaken for it. A line with no `->` is a directory
+ * this user may not read: the kernel prints the link without its target rather
+ * than failing, and that process simply has no location.
+ */
+const CWD_LINE = /\/proc\/(\d+)\/cwd -> (.*)$/
+
+function parseLocations(text: string): Map<number, string> {
+  const map = new Map<number, string>()
+  // Only lines the host finished. A read cut off by the transport's output cap
+  // ends mid-line, and a half-written path is a SHORTER path — a directory the
+  // process is not in — rather than a visibly broken one. Dropping the
+  // unterminated tail costs one row and invents nothing.
+  const lines = text.split('\n')
+  if (!text.endsWith('\n')) lines.pop()
+  for (const raw of lines) {
+    if (!raw.startsWith('l')) continue
+    const m = CWD_LINE.exec(raw)
+    if (!m) continue
+    const pid = Number(m[1])
+    if (!Number.isInteger(pid) || pid <= 0) continue
+    map.set(pid, clampPath(m[2]))
+  }
+  return map
+}
+
+/**
  * Parse whichever `ps` shape answered.
  *
  * Header lines (`PID PPID USER …`, `USER PID %CPU …`) fail both patterns and
@@ -95,7 +178,15 @@ export function parseProcessList(output: string, now = Date.now()): RemoteProces
   const processes: RemoteProcess[] = []
   let total = 0
 
-  for (const raw of output.split('\n')) {
+  // The location listing follows the table behind a marker. It is optional:
+  // a read cut short by the transport's output cap loses the tail, which is
+  // the listing — the table above it survives, and its rows show no location
+  // rather than a wrong one.
+  const markAt = output.indexOf(LOC_MARK)
+  const table = markAt === -1 ? output : output.slice(0, markAt)
+  const locations = markAt === -1 ? null : parseLocations(output.slice(markAt + LOC_MARK.length))
+
+  for (const raw of table.split('\n')) {
     if (!raw.trim()) continue
     let m = STRUCTURED.exec(raw)
     if (m) {
@@ -133,6 +224,13 @@ export function parseProcessList(output: string, now = Date.now()): RemoteProces
         elapsed: clampText(m[10], 32),
         command: clampText(m[11], 2000)
       })
+    }
+  }
+
+  if (locations) {
+    for (const p of processes) {
+      const cwd = locations.get(p.pid)
+      if (cwd !== undefined) p.cwd = cwd
     }
   }
 

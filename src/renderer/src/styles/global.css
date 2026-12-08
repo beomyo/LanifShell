@@ -6071,6 +6071,18 @@ body:has(.palette-scrim) .toasts:not(.in-slot) {
 .process-toggle:hover {
   color: var(--text);
 }
+/* A pinned table is holding still; the button says so in the accent colour,
+   because the only other sign is a clock that stopped moving. */
+.process-pin {
+  flex: none;
+  gap: 5px;
+  color: var(--text-muted);
+}
+.process-pin.active {
+  color: var(--accent-ink);
+  background: var(--accent-soft);
+  border-color: transparent;
+}
 .process-row.system .pcell {
   color: var(--text-muted);
 }
@@ -6104,7 +6116,10 @@ body:has(.palette-scrim) .toasts:not(.in-slot) {
   overflow: auto;
 }
 .process-table {
-  width: 100%;
+  /* Fixed layout is what makes a dragged column width stick: without it the
+     browser re-flows the columns around their contents and the drag does
+     nothing. Widths come from the table's own colgroup. */
+  table-layout: fixed;
   border-collapse: separate;
   border-spacing: 0;
   font-size: var(--fs-sm);
@@ -6125,9 +6140,41 @@ body:has(.palette-scrim) .toasts:not(.in-slot) {
   user-select: none;
   cursor: pointer;
 }
+/* A sortable header clips its own label, so the column can be dragged
+   narrower than the word in it without the word spilling over the next
+   column. The sort arrow goes with it; the tooltip still names the
+   column and the sort it would apply. */
+.process-table .pth {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .process-table .pth.narrow {
   width: 22px;
   cursor: default;
+}
+.pth-resize {
+  position: absolute;
+  top: 0;
+  right: -4px;
+  z-index: 3;
+  width: 9px;
+  height: 100%;
+  cursor: col-resize;
+}
+.pth-resize::after {
+  content: '';
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 4px;
+  width: 1px;
+  background: var(--border-strong);
+  opacity: 0;
+}
+.pth:hover .pth-resize::after,
+.pth-resize:hover::after {
+  background: var(--accent);
+  opacity: 0.9;
 }
 .process-table .pth.num {
   text-align: right;

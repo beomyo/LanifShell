@@ -7,7 +7,9 @@ import { acquire, release, type PooledConnection } from './ssh'
 import { reserveLocalFile, safeLocalName, tempName } from './transferName'
 import { LocalizedError } from '../../shared/i18n'
 import { mt } from './locale'
+import { debugRecord } from './debugLog'
 import type {
+  SftpCopySummary,
   SftpDownloadSummary,
   SftpEntry,
   SftpResult,
@@ -141,6 +143,19 @@ export async function sftpWrite(key: string, path: string, content: string): Pro
 
 function remoteJoin(dir: string, name: string): string {
   return dir.endsWith('/') ? `${dir}${name}` : `${dir}/${name}`
+}
+
+/**
+ * One line per destructive rename, into the debug trace when it is recording.
+ *
+ * A move is the one Files-view operation whose failure can leave a name gone
+ * from where the user last saw it — a server that refuses the rename, or one
+ * that accepts it and does something unexpected — and the trace did not say
+ * which paths any of them were. The rename itself never fails the operation if
+ * this does; see debugRecord.
+ */
+function traceRename(key: string, operation: 'rename' | 'copy', from: string, to: string, err?: string): void {
+  debugRecord('files.rename', { key, operation, from, to, ...(err ? { error: err } : {}) })
 }
 
 // fastPut and fastGet stream the file in parallel chunks rather than buffering
@@ -291,6 +306,13 @@ const isMissing = (err: unknown): boolean => (err as { code?: number } | null)?.
  * The swap could not be completed or undone, so files are sitting under
  * temporary names. `keep` is every one of them: none may be cleaned up.
  */
+/**
+ * The running copy was stopped between files, after the file in flight was
+ * cleaned up. Thrown rather than returned so the walk unwinds at once, and
+ * caught by `sftpCopyAny` and turned back into `cancelled: true`.
+ */
+class CopyStopped extends Error {}
+
 class Stranded extends LocalizedError {
   constructor(
     vars: { target: string; old: string; tmp: string },
@@ -843,6 +865,253 @@ async function downloadRemoteTree(
   return { ok: true, leftover: leftover.length ? leftover : undefined, cancelled }
 }
 
+// ---- Copying ---------------------------------------------------------------
+//
+// A copy on a server has no stream shortcut: SFTP has no server-side copy, so
+// it is a download out and an upload back. Both halves are bounded in memory
+// (fastGet/fastPut stream in chunks), so this is slow for a large file rather
+// than dangerous, and that is what the progress bar and Cancel are for.
+//
+// It runs under the same one-transfer-per-key slot every upload and download
+// uses: the read and the write share the server's cached channel, and a second
+// copy started beside a transfer would take the slot Cancel looks in.
+
+/** A remote file's size, and whether it is a real folder. */
+async function remoteStat(sftp: SFTPWrapper, path: string): Promise<Stats> {
+  return new Promise((resolve, reject) => sftp.stat(path, (err, st) => (err ? reject(err) : resolve(st))))
+}
+
+/**
+ * A name in `dir` that nothing is using yet: `report.txt` becomes
+ * `report (copy).txt`, then `report (copy 2).txt`, and so on.
+ *
+ * Checked against the directory's own listing rather than by attempting the
+ * write, because a rename onto an existing name replaces it on most servers —
+ * and a copy must never be the thing that silently eats the original.
+ */
+async function freeRemoteName(
+  sftp: SFTPWrapper,
+  dir: string,
+  name: string,
+  reserved: ReadonlySet<string>
+): Promise<string> {
+  // A directory that cannot be read is a refusal, not "nothing is here". The
+  // first version treated it as empty, which let the free name come back as the
+  // original one and made a same-folder copy target its own source.
+  const listed = await new Promise<string[]>((resolve, reject) => {
+    sftp.readdir(dir, (err, list) => (err ? reject(err) : resolve(list.map((e) => e.filename))))
+  })
+  const names = new Set(listed)
+  for (const n of reserved) names.add(n)
+  const has = (n: string): boolean => names.has(n)
+  if (!has(name)) return name
+  const dot = name.lastIndexOf('.')
+  // A leading dot is a hidden file, not an extension: ".env" stays ".env".
+  const stem = dot > 0 ? name.slice(0, dot) : name
+  const ext = dot > 0 ? name.slice(dot) : ''
+  const copy = `${stem} (copy)${ext}`
+  if (!has(copy)) return copy
+  for (let i = 2; i < 10000; i++) {
+    const next = `${stem} (copy ${i})${ext}`
+    if (!has(next)) return next
+  }
+  return `${stem} (copy ${Date.now()})${ext}`
+}
+
+/**
+ * One remote file, copied server-side: a read stream off `from` piped straight
+ * into a write stream at `to`.
+ *
+ * The first version used fastGet/fastPut, which move bytes between the server
+ * and THIS MACHINE — so "download to a temp path on the server" actually wrote
+ * a local file under a remote-looking name, and "upload the temp" could not
+ * find it. Every folder was created and no file ever was. Both streams here
+ * live on the server: the connection carries the payload, the local disk
+ * carries nothing, and the temporary name still keeps a half-written copy out
+ * of the destination until it is complete.
+ */
+function streamRemoteCopy(
+  ch: SFTPWrapper,
+  from: string,
+  to: string,
+  total: number,
+  onStep: (transferred: number, total: number) => void
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const read = ch.createReadStream(from)
+    const write = ch.createWriteStream(to)
+    let transferred = 0
+    let reported = 0
+    let done = false
+    const fail = (err: Error): void => {
+      if (done) return
+      done = true
+      read.destroy()
+      write.destroy()
+      reject(err)
+    }
+    read.on('data', (c: Buffer | string) => {
+      transferred += typeof c === 'string' ? Buffer.byteLength(c) : c.length
+      // Throttled like every other transfer, so a large file does not flood
+      // the renderer with IPC messages.
+      if (transferred - reported >= 512 * 1024) {
+        reported = transferred
+        onStep(transferred, total)
+      }
+    })
+    read.on('error', fail)
+    write.on('error', fail)
+    // `close` on the write side, not `finish`: the handle is released, so the
+    // rename that follows cannot race a file still open.
+    write.on('close', () => {
+      if (done) return
+      done = true
+      onStep(transferred, total || transferred)
+      resolve()
+    })
+    read.pipe(write)
+  })
+}
+
+/** One remote file, copied through a temporary name and renamed into place. */
+async function copyRemoteFile(
+  wc: WebContents,
+  key: string,
+  ch: SFTPWrapper,
+  t: Transfer,
+  from: string,
+  to: string,
+  label: string,
+  index: number,
+  count: number
+): Promise<void> {
+  const send = progressSender(wc, key, label, index, count, 'down')
+  const tmp = remoteJoin(posix.dirname(to), tempName(label))
+  const st = await remoteStat(ch, from)
+  const copy = streamRemoteCopy(ch, from, tmp, st.size, send)
+  try {
+    await Promise.race([copy, t.stop])
+    // posix-rename replaces in one step. The free name was chosen against the
+    // destination's listing, so `to` should not exist — but a server without
+    // the extension falls back to plain rename, which still lands a file that
+    // is not there.
+    let ext: Error | null = null
+    try {
+      ext = await call((cb) => ch.ext_openssh_rename(tmp, to, cb))
+    } catch (thrown) {
+      // ssh2 throws SYNCHRONOUSLY when the server lacks the extension.
+      ext = thrown instanceof Error ? thrown : new Error(String(thrown))
+    }
+    if (ext && /does not support/i.test(msg(ext))) {
+      const plain = await call((cb) => ch.rename(tmp, to, cb))
+      if (plain) throw plain
+    } else if (ext) throw ext
+  } catch (err) {
+    // A copy that failed must not leave its half under a name nobody knows.
+    // A cancel loses the race while the stream is still running, so the
+    // stream's own channel is closed and the file is removed once it has
+    // actually stopped writing — on the cached channel, which outlives this
+    // transfer's channel closing.
+    if (t.cancelled) {
+      ch.end()
+      await copy.catch(() => {})
+    }
+    const cleaner = conns.get(key)?.sftp ?? ch
+    const gone = await removeRemote(cleaner, tmp)
+    if (!gone) throw new Stranded({ target: to, old: tmp, tmp }, [tmp])
+    throw err
+  }
+}
+
+/**
+ * Copies remote files and folders into `destDir`.
+ *
+ * A folder is recreated under a free name and walked; files are copied one at
+ * a time through a temporary name and a rename into place, so a copy that
+ * fails half-way leaves the original untouched and nothing half-written under
+ * the new name.
+ */
+export async function sftpCopyAny(
+  wc: WebContents,
+  key: string,
+  sources: string[],
+  destDir: string
+): Promise<SftpResult<SftpCopySummary>> {
+  if (!conns.get(key)) return { ok: false, error: mt('main.sftp.notConnected') }
+  if (running.has(key)) return busy()
+  const t = begin(key)
+  const uploaded: string[] = []
+  const failed: { name: string; error: string }[] = []
+  // Read after begin(): the channel a copy uses belongs to this transfer, and
+  // the cached wrapper is what every other call on the key goes through too.
+  const sftp = conns.get(key)!.sftp
+  // Names this copy is about to take, so two sources pasted together do not
+  // both land on "(copy)" — the second would otherwise be free to pick the
+  // same name the first just chose, and replace it.
+  const claimed = new Set<string>()
+  // ONE channel for the whole copy. `copyRemoteFile` used to open its own per
+  // file, and sshd's MaxSessions (10 by default) is shared with every terminal
+  // on the connection — so the eleventh file in a folder failed with "channel
+  // open failure", which reads as a server problem rather than this one.
+  let ch: SFTPWrapper | undefined
+  const channel = async (): Promise<SFTPWrapper> => (ch ??= await channelFor(conns.get(key)!, t))
+
+  // A stopped transfer must not be reported as a failure: the file in flight
+  // is cleaned up, and the loop simply ends with `cancelled: true`.
+  const stopIfCancelled = (): void => {
+    if (t.cancelled) throw new CopyStopped()
+  }
+
+  const walk = async (from: string, to: string, label: string, index: number, count: number): Promise<void> => {
+    stopIfCancelled()
+    const st = await remoteStat(sftp, from)
+    if (st.isDirectory()) {
+      // Destination inside the source would walk a tree that is being written
+      // into. Checked before the mkdir, so a refused copy leaves no folder.
+      if (to === from || to.startsWith(from + '/')) throw new Error('cannot copy a folder into itself')
+      const made = await sftpMkdir(key, to, 0o755)
+      if (!made.ok && !/exist/i.test(made.error ?? '')) throw new Error(made.error ?? 'mkdir failed')
+      const listing = await sftpList(key, from)
+      if (!listing.ok || !listing.data) throw new Error(listing.error ?? 'not readable')
+      for (const e of listing.data) {
+        stopIfCancelled()
+        await walk(remoteJoin(from, e.name), remoteJoin(to, e.name), e.name, index, count)
+      }
+      return
+    }
+    stopIfCancelled()
+    await copyRemoteFile(wc, key, await channel(), t, from, to, label, index, count)
+  }
+
+  try {
+    for (let i = 0; i < sources.length && !t.cancelled; i++) {
+      const from = sources[i]
+      const name = posix.basename(from)
+      try {
+        // The free name is chosen for the TOP of each source; children keep
+        // their names, because a copied folder is a copy of that tree.
+        const to = remoteJoin(destDir, await freeRemoteName(sftp, destDir, name, claimed))
+        claimed.add(posix.basename(to))
+        await walk(from, to, name, i + 1, sources.length)
+        uploaded.push(posix.basename(to))
+      } catch (err) {
+        if (err instanceof CopyStopped || t.cancelled) break
+        failed.push({ name, error: shown(err) })
+      }
+    }
+  } catch (err) {
+    if (!t.cancelled) return { ok: false, error: shown(err) }
+  } finally {
+    finish(key, t)
+  }
+
+  return {
+    ok: failed.length === 0 && !t.cancelled,
+    error: failed.length ? `${failed[0].name}: ${failed[0].error}` : undefined,
+    data: { uploaded, failed, cancelled: t.cancelled || undefined }
+  }
+}
+
 export async function sftpMkdir(key: string, path: string, mode?: number): Promise<SftpResult> {
   const conn = conns.get(key)
   if (!conn) return { ok: false, error: 'not connected' }
@@ -863,7 +1132,9 @@ export async function sftpMkdir(key: string, path: string, mode?: number): Promi
 }
 
 export async function sftpRename(key: string, from: string, to: string): Promise<SftpResult> {
-  return op(key, (sftp, done) => sftp.rename(from, to, done))
+  const res = await op(key, (sftp, done) => sftp.rename(from, to, done))
+  traceRename(key, 'rename', from, to, res.ok ? undefined : res.error)
+  return res
 }
 
 // lstat, not stat: a symlink is reported as a link, never as what it points at.

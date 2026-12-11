@@ -34,6 +34,7 @@ import type {
   SftpProgress,
   SftpResult,
   SftpUploadSummary,
+  SftpCopySummary,
   SftpDownloadSummary,
   MetricsResult,
   SshCloseInfo,
@@ -1067,6 +1068,10 @@ const api = {
       ipcRenderer.invoke('sftp:classify-local', paths),
     download: (key: string, remotePaths: string[], localDir: string): Promise<SftpResult<SftpDownloadSummary>> =>
       ipcRenderer.invoke('sftp:download', key, remotePaths, localDir),
+    // Copies files and folders into a folder the download picker returned.
+    // A copy never replaces anything there: it lands under "(copy)".
+    copy: (key: string, sources: string[], destDir: string): Promise<SftpResult<SftpCopySummary>> =>
+      ipcRenderer.invoke('sftp:copy', key, sources, destDir),
     // Stops the running upload or download on this key. Queued ones are the
     // view's, not main's.
     cancel: (key: string): Promise<void> => ipcRenderer.invoke('sftp:cancel', key),

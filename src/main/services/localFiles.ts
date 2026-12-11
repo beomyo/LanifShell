@@ -24,10 +24,11 @@ import {
   writeFile
 } from 'node:fs/promises'
 import type { WebContents } from 'electron'
-import type { SftpDownloadSummary, SftpEntry, SftpResult, SftpUploadSummary } from '../../shared/ssh'
+import type { SftpCopySummary, SftpDownloadSummary, SftpEntry, SftpResult, SftpUploadSummary } from '../../shared/ssh'
 import { reserveLocalFile, safeLocalName, tempName } from './transferName'
 import { LocalizedError } from '../../shared/i18n'
 import { mt } from './locale'
+import { debugRecord } from './debugLog'
 
 /**
  * The Files view, backed by this machine's own filesystem.
@@ -321,8 +322,12 @@ export async function localFilesRename(from: string, to: string): Promise<SftpRe
   if (refused) return refused
   try {
     await rename(from, to)
+    // Same trace line as the SSH half, so one trace reads the same whether the
+    // move was on a server or on this disk.
+    debugRecord('files.rename', { operation: 'rename', from, to })
     return { ok: true }
   } catch (err) {
+    debugRecord('files.rename', { operation: 'rename', from, to, error: msg(err) })
     return { ok: false, error: msg(err) }
   }
 }
@@ -606,6 +611,168 @@ export async function localFilesDownload(
     ok: failed.length === 0 && !signal.aborted,
     error: failed.length ? `${failed[0].name}: ${failed[0].error}` : undefined,
     data: { saved, failed, cancelled: signal.aborted || undefined, leftover: leftover.length ? leftover : undefined }
+  }
+}
+
+// ---- Copying within this machine -------------------------------------------
+//
+// A paste-of-a-copy. A file goes through `copyOne`, which is the same
+// temporary-file-and-rename the download path uses; a folder is recreated and
+// walked. The one rule that differs from a download is the name: a copy lands
+// under "(copy)" rather than replacing anything already in the folder, which is
+// what the remote half does too.
+
+/**
+ * A name in `dir` nothing is using yet: `report.txt` → `report (copy).txt`,
+ * then `report (copy 2).txt`. Checked case-folded on Windows and macOS, which
+ * would otherwise let "Report.txt" pass the check and replace "report.txt".
+ */
+async function freeLocalName(dir: string, name: string, claimed: ReadonlySet<string>): Promise<string> {
+  // A folder that cannot be read is a refusal, not an empty one: guessing here
+  // could hand the copy the source's own name.
+  const names = await readdir(dir)
+  const fold = process.platform === 'win32' || process.platform === 'darwin'
+  const key = (n: string): string => (fold ? n.toLowerCase() : n)
+  const taken = new Set(names.map(key))
+  for (const n of claimed) taken.add(key(n))
+  if (!taken.has(key(name))) return name
+  const dot = name.lastIndexOf('.')
+  const stem = dot > 0 ? name.slice(0, dot) : name
+  const ext = dot > 0 ? name.slice(dot) : ''
+  const copy = `${stem} (copy)${ext}`
+  if (!taken.has(key(copy))) return copy
+  for (let i = 2; i < 10000; i++) {
+    const next = `${stem} (copy ${i})${ext}`
+    if (!taken.has(key(next))) return next
+  }
+  return `${stem} (copy ${Date.now()})${ext}`
+}
+
+/**
+ * Copy one file to an exact name.
+ *
+ * `localFilesDownload` reserves a name of its own, which is right for a
+ * download whose name is the server's and wrong here: the free name was
+ * already chosen, and a second reservation would append "(1)" to it. This is
+ * the same write — temporary file beside the target, renamed into place, and
+ * the same progress event — with the name fixed.
+ */
+async function copyOne(
+  wc: WebContents,
+  key: string,
+  from: string,
+  to: string,
+  index: number,
+  count: number,
+  signal: AbortSignal
+): Promise<void> {
+  const name = basename(from)
+  const send = (transferred: number, total: number): void => {
+    if (!wc.isDestroyed()) {
+      wc.send('sftp:progress', { key, name, transferred, total, index, count, direction: 'down' })
+    }
+  }
+  const st = await stat(from)
+  // `planCopy` with no existing file opens the temporary copy beside the
+  // target; the rename then lands it under the free name, which nothing is
+  // using by construction.
+  const plan = await planCopy({ dest: to }, false)
+  if (plan.needs) throw new LocalizedError('main.localFiles.cannotWriteCopy')
+  send(0, st.size)
+  try {
+    await copyWithProgress(from, plan.write, st.size, send, signal)
+    await plan.commit()
+  } catch (err) {
+    // The copy's own temporary file, never the original.
+    await plan.discard()
+    throw err
+  }
+}
+
+/**
+ * Copies files and folders into `destDir` on this machine.
+ *
+ * Both ends are checked by `refuse`, so a copy cannot launder a file out of the
+ * app's own data directory, and a folder copied into itself is refused before
+ * anything is created.
+ */
+export async function localFilesCopyAny(
+  wc: WebContents,
+  key: string,
+  sources: string[],
+  destDir: string
+): Promise<SftpResult<SftpCopySummary>> {
+  const refused = refuse(destDir, ...sources)
+  if (refused) return refused
+  const copy = startCopy(key)
+  if (!copy) return busy()
+  const { signal } = copy
+  const uploaded: string[] = []
+  const failed: { name: string; error: string }[] = []
+  // What this paste has already chosen, so two sources do not both take
+  // "(copy)" and the second replace the first.
+  const claimed = new Set<string>()
+
+  const walk = async (from: string, into: string, index: number, count: number): Promise<string> => {
+    const name = await freeLocalName(into, basename(from), claimed)
+    claimed.add(name)
+    const to = join(into, name)
+    const fromRoot = canonical(from)
+    const toRoot = canonical(to)
+    if (toRoot === fromRoot || toRoot.startsWith(fromRoot + sep))
+      throw new LocalizedError('main.localFiles.alreadyInFolder')
+    await mkdir(to)
+    const entries = await readdir(from, { withFileTypes: true })
+    const files = entries.filter((e) => e.isFile()).map((e) => e.name)
+    for (let i = 0; i < files.length && !signal.aborted; i++) {
+      const self = join(from, files[i])
+      const targetName = await freeLocalName(to, files[i], claimed)
+      claimed.add(targetName)
+      const target = join(to, targetName)
+      try {
+        await copyOne(wc, key, self, target, index, count, signal)
+        uploaded.push(target)
+      } catch (err) {
+        if (!signal.aborted) failed.push({ name: self, error: msg(err) })
+      }
+    }
+    for (const d of entries.filter((e) => e.isDirectory())) {
+      if (signal.aborted) break
+      await walk(join(from, d.name), to, index, count)
+    }
+    return to
+  }
+
+  try {
+    for (let i = 0; i < sources.length && !signal.aborted; i++) {
+      const from = sources[i]
+      const name = basename(from)
+      try {
+        if (signal.aborted) break
+        if ((await stat(from)).isDirectory()) {
+          if (canonical(destDir) === canonical(from) || canonical(destDir).startsWith(canonical(from) + sep))
+            throw new LocalizedError('main.localFiles.alreadyInFolder')
+          uploaded.push(await walk(from, destDir, i + 1, sources.length))
+          continue
+        }
+        const toName = await freeLocalName(destDir, name, claimed)
+        claimed.add(toName)
+        const to = join(destDir, toName)
+        if (canonical(to) === canonical(from)) throw new LocalizedError('main.localFiles.alreadyInFolder')
+        await copyOne(wc, key, from, to, i + 1, sources.length, signal)
+        uploaded.push(to)
+      } catch (err) {
+        if (!signal.aborted) failed.push({ name, error: msg(err) })
+      }
+    }
+  } finally {
+    endCopy(key, copy)
+  }
+
+  return {
+    ok: failed.length === 0 && !signal.aborted,
+    error: failed.length ? `${failed[0].name}: ${failed[0].error}` : undefined,
+    data: { uploaded, failed, cancelled: signal.aborted || undefined }
   }
 }
 

@@ -75,6 +75,7 @@ import {
   sftpUpload,
   sftpUploadFolder,
   sftpDownloadAny,
+  sftpCopyAny,
   sftpCancel,
   sftpDisconnect,
   sftpDisposeAll
@@ -285,6 +286,7 @@ import {
   localFilesUpload,
   localFilesUploadFolder,
   localFilesDownloadAny,
+  localFilesCopyAny,
   localFilesCancel,
   localPathsInfo,
   refuseDownloadDir,
@@ -1753,6 +1755,18 @@ ipcMain.handle('sftp:upload-folder', (e, key: string, localDir: string, remoteDi
     ? localFilesUploadFolder(e.sender, key, localDir, remoteDir)
     : sftpUploadFolder(e.sender, key, localDir, remoteDir)
 )
+// A copy of the selection into the folder on screen.
+//
+// Deliberately not held to the download picker's rule: that rule exists because
+// a download's names come from the server and land on this disk, whereas a copy
+// writes names that are already in the listing it was taken from. Both halves
+// still refuse the app's own data directory, and the one-transfer-per-key slot
+// is the same one every upload and download shares.
+ipcMain.handle('sftp:copy', (e, key: string, sources: string[], destDir: string) => {
+  return isLocalFileSession(key)
+    ? localFilesCopyAny(e.sender, key, sources, destDir)
+    : sftpCopyAny(e.sender, key, sources, destDir)
+})
 ipcMain.handle('sftp:download', (e, key: string, remotePaths: string[], localDir: string) => {
   const refused = refuseDownloadDir(localDir, downloadDirs)
   if (refused) return refused

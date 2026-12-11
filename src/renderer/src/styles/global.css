@@ -6698,6 +6698,12 @@ body:has(.palette-scrim) .toasts:not(.in-slot) {
 .sftp-table tr.excluded td {
   color: var(--text-faint);
 }
+/* Cut, waiting for Paste. Dimmed rather than removed: the rows are still in
+   the listing they are about to leave, and a second Cut elsewhere must be
+   able to see what is already held. */
+.sftp-table tr.cut td {
+  opacity: 0.45;
+}
 
 /* ============================ Settings dialog ============================ */
 .titlebar-actions {

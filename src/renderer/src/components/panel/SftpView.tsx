@@ -19,6 +19,10 @@ import {
   ArrowUp,
   ArrowDown,
   ArrowLeft,
+  Scissors,
+  ClipboardPaste,
+  Copy,
+  FolderPlus,
   AlertTriangle,
 } from 'lucide-react'
 import { ContextMenu, MenuEntry } from '../connections/ContextMenu'
@@ -362,7 +366,17 @@ const MISSING = /no such file|ENOENT/i
 // there" is the part that decides what they do next — so that is what this
 // says. An error nothing recognises keeps the server's own words: an unhelpful
 // string still beats discarding the only evidence there is.
-type FileVerb = 'open' | 'read' | 'save' | 'create' | 'rename' | 'delete' | 'upload' | 'download'
+type FileVerb =
+  | 'open'
+  | 'read'
+  | 'save'
+  | 'create'
+  | 'rename'
+  | 'delete'
+  | 'move'
+  | 'copy'
+  | 'upload'
+  | 'download'
 
 function fileFailure(verb: FileVerb, what: string, dir: string, error: string | undefined): string {
   if (classifyConnectionError(error) === 'permission') return tr(`panel.files.fail.denied.${verb}`, { dir, what })
@@ -754,6 +768,21 @@ function RealSftp({
     return () => document.removeEventListener('keydown', onKey, true)
   }, [deleteAsk])
   const [renaming, setRenaming] = useState<string | null>(null)
+  /**
+   * What Cut took: which target it came from and the entries themselves.
+   *
+   * The move is a rename into the folder that is current when Paste is
+   * chosen, so the source has to survive navigating away — that is the whole
+   * gesture. The key is kept so a paste on another server (or the local pane)
+   * can say so instead of renaming a path that does not exist there.
+   */
+  const [clipboard, setClipboard] = useState<{
+    /** Cut moves the entries; copy leaves them and makes a duplicate. */
+    mode: 'move' | 'copy'
+    key: string
+    dir: string
+    entries: SftpEntry[]
+  } | null>(null)
   const [editor, setEditor] = useState<{ path: string; content: string } | null>(null)
   // A file over OPEN_CONFIRM_BYTES, waiting for the user to agree to load it.
   const [openAsk, setOpenAsk] = useState<SftpEntry | null>(null)
@@ -1258,6 +1287,198 @@ function RealSftp({
       })
   }
 
+  /**
+   * Cut: remember the rows, and leave the rest to Paste.
+   *
+   * Deliberately not a drag-and-drop move. A listing lives in a dock under a
+   * terminal, where a drag is as likely to leave the pane (and the window) as
+   * it is to land on a folder; Cut → go there → paste at the blank area is the
+   * gesture every file manager trains, and it is the one that works over an
+   * arbitrary number of directories.
+   */
+  const cut = (names: string[]): void => {
+    const targets = entries.filter((entry) => names.includes(entry.name))
+    if (!targets.length) return
+    setClipboard({ mode: 'move', key, dir: path, entries: targets })
+    toast(
+      targets.length === 1
+        ? t('panel.files.cut.one', { name: targets[0].name })
+        : t('panel.files.cut.many', { count: targets.length })
+    )
+  }
+
+  /**
+   * Copy: the same clipboard as Cut, in its other mode.
+   *
+   * The gesture is identical on purpose — copy here, open the folder, paste —
+   * so the two differ only in what the paste does, and the menu says which is
+   * held (and where it will come from). Nothing in the listing changes: the
+   * originals stay exactly where they are.
+   */
+  const copyRows = (names: string[]): void => {
+    const targets = entries.filter((entry) => names.includes(entry.name))
+    if (!targets.length) return
+    setClipboard({ mode: 'copy', key, dir: path, entries: targets })
+    toast(
+      targets.length === 1
+        ? t('panel.files.copy.one', { name: targets[0].name })
+        : t('panel.files.copy.many', { count: targets.length })
+    )
+  }
+
+  /**
+   * Paste: put what Cut or Copy took into the folder on screen.
+   *
+   * Cut renames each entry into place — one round trip, keeping its own mtimes
+   * and permissions, and it works for folders. Copy duplicates instead: on a
+   * server that is an out-and-back through a temporary name and a rename into
+   * place (SFTP has no server-side copy), and locally it is a streamed copy
+   * with the same temporary file. In both cases the copy lands under a free
+   * name, "(copy)" first, so pasting into the folder it came from is useful
+   * rather than a refusal.
+   *
+   * Neither ever overwrites: a move onto an existing name is reported instead
+   * of being renamed over (which most servers would do silently), and the
+   * target's listing is read first, so a folder that cannot be read is a
+   * refusal rather than a blind paste.
+   */
+  const paste = async (): Promise<void> => {
+    const clip = clipboard
+    if (!clip) return
+    if (clip.key !== key) {
+      toast(t('panel.files.paste.wrongTarget'), 'error')
+      return
+    }
+    const moving = clip.mode === 'move'
+    // A move onto the folder it came from has already happened where it was;
+    // saying so is better than a rename the server would refuse confusingly.
+    // A copy from the folder on screen is fine and useful: it lands as
+    // "(copy)", which is exactly what the naming rule is for.
+    if (moving && samePath(clip.dir, path, treeCase)) {
+      toast(t('panel.files.paste.sameDir'))
+      return
+    }
+    const listed = await unlocked(async () => window.lanifshell?.sftp.list(key, path))
+    // Without the target's listing there is no way to know whether a name is
+    // already there, and a rename onto an existing file REPLACES it on most
+    // servers. A blind paste is a silent overwrite, so it does not happen.
+    if (!listed?.ok) {
+      toast(
+        listed?.error
+          ? t('panel.files.paste.noListingDetail', { dir: path, error: listed.error })
+          : t('panel.files.paste.noListing', { dir: path }),
+        'error'
+      )
+      return
+    }
+
+    // Copy: main owns the naming, the walk and the temporary file, and the
+    // destination is a folder the picker returned (main refuses anything
+    // else). One call for the whole selection.
+    if (!moving) {
+      setProgress({
+        key,
+        name: clip.entries[0].name,
+        transferred: 0,
+        total: 0,
+        index: 1,
+        count: clip.entries.length,
+        direction: 'down'
+      })
+      const res = await unlocked(async () =>
+        window.lanifshell?.sftp.copy(key, clip.entries.map((e) => join(clip.dir, e.name)), path)
+      )
+      const made = res?.data?.uploaded ?? []
+      const copied = made.length > 0
+      const failed = res?.data?.failed ?? []
+      if (made.length) {
+        toast(
+          made.length === 1
+            ? t('panel.files.copy.madeOne', { name: baseName(made[0]), dir: path })
+            : t('panel.files.copy.madeMany', { count: made.length, dir: path }),
+          'ok'
+        )
+        invalidateTree()
+        void list(path)
+      }
+      // The names the copies landed under are files, not the folder they went
+      // into, so a failure is reported against the folder on screen.
+      for (const f of failed) toast(fileFailure('copy', baseName(f.name), path, f.error), 'error')
+      if (res?.data?.cancelled) toast(t('panel.files.copy.cancelled'), 'info')
+      else if (!made.length && !failed.length && !res?.ok)
+        toast(res?.error ?? t('panel.files.copy.nothing'), 'error')
+      setProgress(null)
+      // Everything that was held was pasted: release it, so a later paste in
+      // another folder does not duplicate it by accident. A partial paste
+      // keeps the clipboard, and the next paste is a retry.
+      if (copied && !failed.length && !res?.data?.cancelled) setClipboard(null)
+      return
+    }
+
+    const there = new Set((listed.data ?? []).map((e) => e.name))
+    const moved: SftpEntry[] = []
+    const clashed: string[] = []
+    const failed: { entry: SftpEntry; error?: string }[] = []
+    for (const entry of clip.entries) {
+      if (there.has(entry.name)) {
+        clashed.push(entry.name)
+        continue
+      }
+      // A folder pasted into itself, or into one of its own descendants, is a
+      // rename that would move the tree under its own path — servers answer
+      // that with a confusing message, or worse, succeed at it. Refused here.
+      const from = join(clip.dir, entry.name)
+      if (entry.dir && ancestorsOf(path, from).length > 0) {
+        clashed.push(entry.name)
+        continue
+      }
+      const to = join(path, entry.name)
+      const res = await unlocked(async () => window.lanifshell?.sftp.rename(key, from, to))
+      if (res?.ok) moved.push(entry)
+      else failed.push({ entry, error: res?.error })
+    }
+    if (moved.length) {
+      toast(
+        moved.length === 1
+          ? t('panel.files.paste.movedOne', { name: moved[0].name, dir: path })
+          : t('panel.files.paste.movedMany', { count: moved.length, dir: path }),
+        'ok'
+      )
+      invalidateTree()
+      void list(path)
+    }
+    for (const name of clashed)
+      toast(t('panel.files.paste.exists', { name, dir: path }), 'error')
+    for (const item of failed)
+      toast(fileFailure('move', item.entry.name, clip.dir, item.error), 'error')
+    const left = clip.entries.filter((e) => !moved.includes(e))
+    setClipboard(left.length ? { ...clip, entries: left } : null)
+    setSelected(new Set())
+    setAnchor(null)
+  }
+
+  /** Create a folder in the listing on screen, and ask for its name in place. */
+  const newFolder = async (): Promise<void> => {
+    const base = t('panel.files.newFolderName')
+    let name = base
+    const listed = await unlocked(async () => window.lanifshell?.sftp.list(key, path))
+    const there = new Set(listed?.ok ? (listed.data ?? []).map((e) => e.name) : [])
+    if (there.has(name)) {
+      let n = 2
+      while (there.has(`${base} ${n}`)) n++
+      name = `${base} ${n}`
+    }
+    const res = await unlocked(async () => window.lanifshell?.sftp.mkdir(key, join(path, name)))
+    if (res?.ok) {
+      invalidateTree()
+      void list(path)
+      // The name is a placeholder; the row's rename editor is where the real
+      // one is typed, the same way a new tab or connection is named.
+      setRenaming(name)
+      toast(t('panel.files.created', { name }), 'ok')
+    } else toast(fileFailure('create', name, path, res?.error), 'error')
+  }
+
   const askDelete = (targets: SftpEntry[], at?: { x: number; y: number }): Promise<boolean> =>
     new Promise((resolve) =>
       setDeleteAsk({
@@ -1586,6 +1807,16 @@ function RealSftp({
           icon: <Download size={14} />,
           onClick: () => void downloadMany(names)
         },
+        {
+          label: t('panel.files.menu.cutSelected', { count: targets.length }),
+          icon: <Scissors size={14} />,
+          onClick: () => cut(names)
+        },
+        {
+          label: t('panel.files.menu.copySelected', { count: targets.length }),
+          icon: <Copy size={14} />,
+          onClick: () => copyRows(names)
+        },
         { separator: true, label: '' },
         {
           label: t('panel.files.menu.deleteSelected', { count: targets.length }),
@@ -1613,6 +1844,8 @@ function RealSftp({
             }
           ]),
       { label: t('panel.files.menu.rename'), icon: <Edit3 size={14} />, onClick: () => setRenaming(e.name) },
+      { label: t('panel.files.menu.cut'), icon: <Scissors size={14} />, onClick: () => cut([e.name]) },
+      { label: t('panel.files.menu.copy'), icon: <Copy size={14} />, onClick: () => copyRows([e.name]) },
       {
         label: e.dir ? t('panel.files.menu.downloadFolder') : t('panel.files.menu.download'),
         icon: <Download size={14} />,
@@ -2504,7 +2737,20 @@ function RealSftp({
                     {ordered.slice(0, shownLimit).map((e) => (
                       <tr
                         key={e.name}
-                        className={clsx(selected.has(e.name) && 'selected', analyzing && isExcluded(e) && 'excluded')}
+                        className={clsx(
+                          selected.has(e.name) && 'selected',
+                          // A cut row reads as "about to leave": the same
+                          // dimming every file manager uses, so navigating to
+                          // the target does not lose track of what was taken.
+                          // A copied row stays as it was — nothing about it is
+                          // going anywhere.
+                          clipboard?.mode === 'move' &&
+                            clipboard.key === key &&
+                            samePath(clipboard.dir, path, treeCase) &&
+                            clipboard.entries.some((c) => c.name === e.name) &&
+                            'cut',
+                          analyzing && isExcluded(e) && 'excluded'
+                        )}
                         style={{ cursor: 'pointer' }}
                         aria-selected={selected.has(e.name)}
                         onClick={(ev) => selectRow(e, ev)}
@@ -2572,6 +2818,42 @@ function RealSftp({
           y={blankCtx.y}
           onClose={() => setBlankCtx(null)}
           entries={[
+            // Paste sits first because the blank area is where a cut is put
+            // back: selecting Cut left the target folder one navigation away,
+            // and this menu was the only thing here.
+            ...(clipboard
+              ? [
+                  {
+                    label: t('panel.files.menu.paste'),
+                    icon: <ClipboardPaste size={14} />,
+                    detail:
+                      clipboard.mode === 'move'
+                        ? t('panel.files.menu.pasteDetail', {
+                            count: clipboard.entries.length,
+                            dir: clipboard.dir
+                          })
+                        : t('panel.files.menu.pasteCopyDetail', {
+                            count: clipboard.entries.length,
+                            dir: clipboard.dir
+                          }),
+                    // Another server (or the local pane) cannot rename a path
+                    // that is not on it; the entry still says what is held, so
+                    // the reason is not "why is there no Paste".
+                    disabled: clipboard.key !== key,
+                    onClick: () => void paste()
+                  },
+                  { separator: true, label: '' }
+                ]
+              : []),
+            {
+              label: t('panel.files.menu.newFolder'),
+              icon: <FolderPlus size={14} />,
+              onClick: () => {
+                setBlankCtx(null)
+                void newFolder()
+              }
+            },
+            { separator: true, label: '' },
             {
               label: t('common.refresh'),
               icon: <RefreshCw size={14} />,

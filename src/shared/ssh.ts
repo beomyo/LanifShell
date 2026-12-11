@@ -176,6 +176,15 @@ export interface SftpUploadSummary {
   incomplete?: string[]
 }
 
+/** What a paste-of-a-copy produced, for both halves of the Files view. */
+export interface SftpCopySummary {
+  /** The names the copies were made under, which differ from the originals
+   *  when the destination already held one (see the "(copy)" rule). */
+  uploaded: string[]
+  failed: { name: string; error: string }[]
+  cancelled?: boolean
+}
+
 export interface SftpDownloadSummary {
   // The local names files were saved under, which differ from the remote ones
   // when a name had to be cleaned or a file of that name was already there.

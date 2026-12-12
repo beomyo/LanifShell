@@ -10,6 +10,7 @@ import {
   Edit3,
   Trash2,
   Link2,
+  FolderInput,
   Plus,
   X,
   Loader2,
@@ -34,7 +35,7 @@ import { bytes, clsx } from '../../lib/format'
 import { FileTypeIcon } from '../../lib/fileIcon'
 import { sshHopsFor } from '../../lib/ssh'
 import { LOCAL_TARGET } from '../../../../shared/execTarget'
-import { REMOTE_CWD_BOOTSTRAP } from '../../../../shared/shellIntegration'
+import { REMOTE_CWD_BOOTSTRAP, cdLine, cdLineFor } from '../../../../shared/shellIntegration'
 import { isAbsolutePath } from '../../../../shared/diskUsage'
 import { withVaultUnlock } from '../../lib/withVaultUnlock'
 import { classifyConnectionError, errorText } from '../../lib/connectionError'
@@ -835,14 +836,23 @@ function RealSftp({
       else toast(tr('panel.files.external.notUploaded', { name }), 'error')
     })
   }, [])
-  // Following is one-way — the terminal moves this pane, browsing here never
-  // types into the terminal (that is the explicit "cd terminal here" button).
+  // Two directions of the same idea, and only one at a time:
   //
-  // On by default for a local pane, where following only reads what the shell
-  // already reports. Off for a remote one: linking there types the cwd
-  // bootstrap into the terminal, which may not be at a prompt — on by default,
-  // opening this tab beside Claude Code on a server typed it into Claude Code.
+  //   `linked`        the TERMINAL moves this pane (reads OSC 7).
+  //   `folderLinked`  this pane moves the TERMINAL (types a `cd` into it).
+  //
+  // They are mutually exclusive because together they would chase each other:
+  // the terminal moves the pane, the pane moves the terminal, and every step
+  // is another `cd` typed into a shell that is already where it was asked to
+  // go. Turning one on turns the other off, in the click handlers below.
+  //
+  // Terminal-following is on by default for a local pane, where it only reads
+  // what the shell already reports. Off for a remote one: linking there types
+  // the cwd bootstrap into the terminal, which may not be at a prompt — on by
+  // default, opening this tab beside Claude Code on a server typed it into
+  // Claude Code.
   const [linked, setLinked] = useState(local)
+  const [folderLinked, setFolderLinked] = useState(false)
   const connectedRef = useRef(false)
 
   // Sync with the terminal: follow its cwd (via OSC 7).
@@ -869,6 +879,18 @@ function RealSftp({
   })
   const session = useApp((s) => (paneId ? s.tabSession[paneId] : undefined))
   const reportedCwd = useApp((s) => (paneId ? s.tabCwd[paneId] : undefined))
+  // The active pane's target, so a local pane's `cd` is typed in ITS dialect
+  // (cmd and PowerShell quote differently) and down the right channel.
+  const paneTarget = useApp((s) => {
+    const tp = tabId ? s.panes[tabId] : undefined
+    return tp?.panes.find((p) => p.id === tp.activePaneId)?.target
+  })
+  const localShells = useApp((s) => s.localShells)
+  // True only when the shell is sitting at an EMPTY prompt — see tabPrompt.
+  // `undefined` means it has not said anything yet, which is why the button
+  // must not assume either way.
+  const atPrompt = useApp((s) => (paneId ? s.tabPrompt[paneId] : undefined))
+  const setTabPrompt = useApp((s) => s.setTabPrompt)
   // A local shell only reports its directory when the shell-integration snippet
   // was injected at spawn, and that is a setting which ships OFF. Without it
   // there is nothing to follow and no amount of waiting will produce one.
@@ -946,6 +968,108 @@ function RealSftp({
             }
           : { can: true, why: '' }
   const following = linked && follow.can && !!termCwd
+
+  /**
+   * The other direction: this pane moves the terminal.
+   *
+   * The line typed is built per shell — `cdLineFor` for a local cmd,
+   * PowerShell, Git Bash or POSIX shell, `cdLine` for a remote one, whose far
+   * end is assumed POSIX because there is no way to ask. A path that cannot be
+   * quoted for that shell returns null and is refused rather than typed.
+   *
+   * WSL is refused on purpose: a local Files view lists Windows paths
+   * (`C:/Users/…`), and the shell on the other side of wsl.exe reads
+   * `/mnt/c/Users/…`. Translating one into the other here would be a guess
+   * about the distro's mount table, and typing the wrong guess is a `cd` that
+   * lands somewhere real.
+   */
+  const cdFor = useCallback(
+    (target: string): string | null => {
+      if (!local) return cdLine(target)
+      if (paneTarget?.kind !== 'local') return null
+      const shell = localShells.find((sh) => sh.id === paneTarget.shellId)
+      if (!shell || shell.kind === 'wsl') return null
+      return cdLineFor(shell.kind, target)
+    },
+    [local, paneTarget, localShells]
+  )
+
+  const shellKind = paneTarget?.kind === 'local' ? localShells.find((sh) => sh.id === paneTarget.shellId)?.kind : undefined
+  const cdSupported = !local || (shellKind !== undefined && shellKind !== 'wsl')
+
+  /**
+   * Whether this direction can work, and why not.
+   *
+   * The condition that matters is not typing into a terminal that is busy. An
+   * OSC 133 `D`/`C` mark says a command is running, and nothing is typed then.
+   * For a LOCAL shell the app owns the snippet, so `false` and "no marks at
+   * all" are both knowable — the second means shell integration is off, which
+   * is said with the setting that fixes it.
+   *
+   * A REMOTE shell is a different bargain. Nothing here spawns it, so the
+   * marks exist only if the far end's own dotfiles emit them; most do not.
+   * Refusing there would make the button permanently dead on every server, so
+   * "nothing heard yet" is allowed through — the user turned this on for a
+   * shell they are looking at, and the one mark that does arrive (`C`, a
+   * command starting) turns it off again for the duration of that command.
+   */
+  const followFolder: { can: boolean; why: string; fix?: Fix } = server?.sftpOnly
+    ? { can: false, why: t('panel.files.cd.noTerminalAccount') }
+    : !paneId
+      ? {
+          can: false,
+          why: local
+            ? t('panel.files.cd.noLocalShell')
+            : t('panel.files.cd.noTerminal', { server: server?.name ?? t('panel.files.thisServer') })
+        }
+      : !session
+        ? { can: false, why: t('panel.files.terminalNotConnected') }
+        : !cdSupported
+          ? {
+              can: false,
+              why:
+                shellKind === 'wsl'
+                  ? t('panel.files.followFolder.wsl')
+                  : t('panel.files.followFolder.unknownShell')
+            }
+          : local && !integration
+            ? {
+                can: false,
+                why: t('panel.files.followFolder.integrationOff'),
+                fix: { label: t('panel.files.follow.turnOnIntegration'), run: () => openSettings('terminal') }
+              }
+            : { can: true, why: '' }
+  const folderFollowing = folderLinked && followFolder.can
+
+  // Type the folder into the terminal whenever the listing moves, and the
+  // shell is at a prompt. `lastSent` is what keeps one navigation from being
+  // typed twice — `atPrompt` changes on every command, and re-sending the same
+  // `cd` on each one would be a stream of them.
+  const lastSent = useRef<string | null>(null)
+  useEffect(() => {
+    if (!folderFollowing) {
+      lastSent.current = null
+      return
+    }
+    // `false` is a command running; `undefined` is a remote shell that emits no
+    // marks, which is allowed through (see followFolder).
+    if (!session || atPrompt === false) return
+    if (lastSent.current === path) return
+    const line = cdFor(path)
+    if (line === null) return
+    lastSent.current = path
+    // At a prompt now, but a `cd` is a command: say so until its D arrives, so
+    // the listing settling under a slow shell does not type it again. Only
+    // for a shell that reports marks at all — a remote one that never does
+    // would otherwise be marked busy by its own first `cd` and never send
+    // again.
+    if (paneId && atPrompt !== undefined) setTabPrompt(paneId, false)
+    // Trailing CR, not LF: the terminal's Enter key sends a carriage return,
+    // and the line discipline turns it into the newline the shell reads.
+    const text = `${line}\r`
+    if (local) window.lanifshell?.local?.write(session, text)
+    else window.lanifshell?.ssh?.write(session, text)
+  }, [folderFollowing, session, atPrompt, path, cdFor, local, paneId, setTabPrompt])
 
   const cfg = useCallback(
     () =>
@@ -2453,6 +2577,9 @@ function RealSftp({
                 // terminal reconnected): the click asks rather than unlinking.
                 if (linked && !asking) return setLinked(false)
                 setLinked(true)
+                // The other direction is off: the two would move each other in
+                // a loop. See `folderLinked`.
+                setFolderLinked(false)
                 if (asking) {
                   ask()
                   toast(t('panel.files.follow.asked'), 'info')
@@ -2460,6 +2587,41 @@ function RealSftp({
               }}
             >
               <Link2 size={15} />
+            </button>
+            {/* The other direction: this pane moves the terminal. Mutually
+                exclusive with the link above — one follows, the other leads.
+
+                Same not-`disabled` rule as the link button: an impossible
+                action says why when clicked instead of swallowing the click. */}
+            <button
+              className={clsx('icon-btn', folderFollowing && 'active')}
+              style={followFolder.can ? undefined : { opacity: 0.45 }}
+              aria-disabled={!followFolder.can}
+              aria-label={t('panel.files.followFolder.label')}
+              aria-pressed={followFolder.can ? folderLinked : undefined}
+              title={
+                !followFolder.can
+                  ? followFolder.why
+                  : atPrompt === false
+                    ? t('panel.files.followFolder.busy')
+                    : folderLinked
+                      ? t('panel.files.followFolder.on', { path })
+                      : t('panel.files.followFolder.off')
+              }
+              onClick={() => {
+                if (!followFolder.can) return toast(followFolder.why, 'error', followFolder.fix)
+                if (folderLinked) return setFolderLinked(false)
+                setFolderLinked(true)
+                // Leading instead of following: the link must be off, or the
+                // terminal's own cwd would drag this pane back on its next
+                // prompt.
+                setLinked(false)
+                // A busy shell is not written to; the toast says the click was
+                // taken and will land once the prompt is back.
+                if (atPrompt === false) toast(t('panel.files.followFolder.busy'), 'info')
+              }}
+            >
+              <FolderInput size={15} />
             </button>
             {/* Disk analysis for this folder. Off is the plain browser; on adds a
                 share column to the same listing, measured on the host. Icon only,

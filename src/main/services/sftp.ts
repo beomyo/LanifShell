@@ -988,9 +988,17 @@ async function copyRemoteFile(
   const send = progressSender(wc, key, label, index, count, 'down')
   const tmp = remoteJoin(posix.dirname(to), tempName(label))
   const st = await remoteStat(ch, from)
+  // The copy keeps the source's mode. The write stream creates the file with
+  // the server's umask (0644 by default), so a copied script or binary lost
+  // its execute bits and had to be chmodded by hand afterwards.
+  const mode = st.mode & 0o7777
   const copy = streamRemoteCopy(ch, from, tmp, st.size, send)
   try {
     await Promise.race([copy, t.stop])
+    // Best effort, and before the rename: a server with no POSIX modes
+    // (Windows OpenSSH) answers OP_UNSUPPORTED and has nothing to set, while
+    // the copy itself is already complete.
+    await call((cb) => ch.chmod(tmp, mode, cb))
     // posix-rename replaces in one step. The free name was chosen against the
     // destination's listing, so `to` should not exist — but a server without
     // the extension falls back to plain rename, which still lands a file that
@@ -1069,7 +1077,10 @@ export async function sftpCopyAny(
       // Destination inside the source would walk a tree that is being written
       // into. Checked before the mkdir, so a refused copy leaves no folder.
       if (to === from || to.startsWith(from + '/')) throw new Error('cannot copy a folder into itself')
-      const made = await sftpMkdir(key, to, 0o755)
+      // The source folder's own mode, not a fixed 0755: a private 0700 folder
+      // must not come back readable to everyone, and a shared one must not
+      // come back private.
+      const made = await sftpMkdir(key, to, st.mode & 0o7777)
       if (!made.ok && !/exist/i.test(made.error ?? '')) throw new Error(made.error ?? 'mkdir failed')
       const listing = await sftpList(key, from)
       if (!listing.ok || !listing.data) throw new Error(listing.error ?? 'not readable')

@@ -605,6 +605,18 @@ interface AppState {
   // the only things that remove one — see the note on `dropTabs`.
   tabSession: Record<string, string>
   tabCwd: Record<string, string>
+  /**
+   * Whether each pane's shell is sitting at a prompt, from its OSC 133 marks.
+   *
+   * Absent means "nothing has been heard from this shell", which is a different
+   * state from "a command is running" — and both are different from "at a
+   * prompt". The Files view's follow-folder button types a `cd` into the
+   * terminal, and typing into a terminal that is mid-command, in vim, or not
+   * reporting at all is how that feature does damage instead of work. So the
+   * answer is kept here, where the button can read it, rather than in a ref
+   * inside the terminal component.
+   */
+  tabPrompt: Record<string, boolean>
   // Pane layout per tab, keyed by tab id. Lives here rather than in the panel so
   // the split shortcut can reach it; not persisted, since a live session is not
   // something a backup can restore. Every tab the store creates gets an entry
@@ -736,6 +748,8 @@ interface AppState {
   // as `tabId`; the terminal hook receives a pane id there now.
   setTabSession: (paneId: string, sessionId: string | null) => void
   setTabCwd: (paneId: string, path: string) => void
+  /** `null` forgets what was known, for a shell that has gone away. */
+  setTabPrompt: (paneId: string, atPrompt: boolean | null) => void
   // Adds a pane to a tab, defaulting to the same target the active pane has.
   // A no-op at MAX_PANES, and a no-op for a tab that does not exist.
   splitPane: (tabId: string, dir: SplitDirection, target?: PaneTarget) => void
@@ -848,9 +862,9 @@ interface AppState {
 
 type TabSlice = Pick<
   AppState,
-  'tabs' | 'activeTabId' | 'tabSession' | 'tabCwd' | 'panes' | 'closedTabs'
+  'tabs' | 'activeTabId' | 'tabSession' | 'tabCwd' | 'tabPrompt' | 'panes' | 'closedTabs'
 >
-type PaneSlice = Pick<AppState, 'tabSession' | 'tabCwd' | 'panes'>
+type PaneSlice = Pick<AppState, 'tabSession' | 'tabCwd' | 'tabPrompt' | 'panes'>
 
 // Everything a set of departing tabs owned: their layout, and the session and
 // cwd of every pane inside it.
@@ -872,9 +886,11 @@ function withoutShares(sv: Server): Server {
 }
 
 function prunePaneState(s: PaneSlice, doomed: Set<string>): PaneSlice {
-  if (doomed.size === 0) return { tabSession: s.tabSession, tabCwd: s.tabCwd, panes: s.panes }
+  if (doomed.size === 0)
+    return { tabSession: s.tabSession, tabCwd: s.tabCwd, tabPrompt: s.tabPrompt, panes: s.panes }
   const tabSession = { ...s.tabSession }
   const tabCwd = { ...s.tabCwd }
+  const tabPrompt = { ...s.tabPrompt }
   const panes = { ...s.panes }
   for (const id of doomed) {
     // Reached through `panes[id]`, never by the tab id: the entries are keyed by
@@ -884,10 +900,11 @@ function prunePaneState(s: PaneSlice, doomed: Set<string>): PaneSlice {
     for (const p of panes[id]?.panes ?? []) {
       delete tabSession[p.id]
       delete tabCwd[p.id]
+      delete tabPrompt[p.id]
     }
     delete panes[id]
   }
-  return { tabSession, tabCwd, panes }
+  return { tabSession, tabCwd, tabPrompt, panes }
 }
 
 // Removes a set of tabs and picks the next active one: the nearest surviving
@@ -901,7 +918,7 @@ function prunePaneState(s: PaneSlice, doomed: Set<string>): PaneSlice {
 // map that is never otherwise pruned.
 function dropTabs(s: TabSlice, doomed: Set<string>): TabSlice {
   const tabs = s.tabs.filter((t) => !doomed.has(t.id))
-  const { tabSession, tabCwd, panes } = prunePaneState(s, doomed)
+  const { tabSession, tabCwd, tabPrompt, panes } = prunePaneState(s, doomed)
   // Right, then left, never out of the closing tab's workspace. Extracted to
   // lib/tabs.ts so the edges are enumerated in a test rather than reachable
   // only by clicking.
@@ -921,7 +938,7 @@ function dropTabs(s: TabSlice, doomed: Set<string>): TabSlice {
     .filter((e) => doomed.has(e.tab.id))
   const closedTabs = rememberClosed(s.closedTabs, remembered)
 
-  return { tabs, activeTabId, tabSession, tabCwd, panes, closedTabs }
+  return { tabs, activeTabId, tabSession, tabCwd, tabPrompt, panes, closedTabs }
 }
 
 /**
@@ -1324,6 +1341,7 @@ export const useApp = create<AppState>((set, get) => ({
   recentServerIds: [],
   tabSession: {},
   tabCwd: {},
+  tabPrompt: {},
   panes: {},
   localShells: [],
 
@@ -1899,6 +1917,14 @@ export const useApp = create<AppState>((set, get) => ({
 
   setTabCwd: (paneId, path) => set((s) => ({ tabCwd: { ...s.tabCwd, [paneId]: path } })),
 
+  setTabPrompt: (paneId, atPrompt) =>
+    set((s) => {
+      const next = { ...s.tabPrompt }
+      if (atPrompt === null) delete next[paneId]
+      else next[paneId] = atPrompt
+      return { tabPrompt: next }
+    }),
+
   splitPane: (tabId, dir, target) =>
     set((s) => {
       // Refused for a remote desktop, and refused here rather than only in the
@@ -1935,11 +1961,14 @@ export const useApp = create<AppState>((set, get) => ({
       const remaining = tp.panes.filter((p) => p.id !== paneId)
       const tabSession = { ...s.tabSession }
       const tabCwd = { ...s.tabCwd }
+      const tabPrompt = { ...s.tabPrompt }
       delete tabSession[paneId]
       delete tabCwd[paneId]
+      delete tabPrompt[paneId]
       return {
         tabSession,
         tabCwd,
+        tabPrompt,
         panes: {
           ...s.panes,
           [tabId]: {
@@ -2581,7 +2610,10 @@ export const useApp = create<AppState>((set, get) => ({
             ),
             // Never restored: these are shell ids belonging to a process that
             // has exited. A stale one matches nothing, or matches something new.
-            tabSession: {}
+            // The prompt marks go with them: a restored tab's shell has not
+            // said anything yet.
+            tabSession: {},
+            tabPrompt: {}
           }
         : {}),
       // Narrowed rather than trusted, for the same reason the `kind` default

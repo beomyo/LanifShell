@@ -447,6 +447,7 @@ export function useTerminalSession(
 } {
   const setTabSession = useApp((s) => s.setTabSession)
   const setTabCwd = useApp((s) => s.setTabCwd)
+  const setTabPrompt = useApp((s) => s.setTabPrompt)
   const fontSize = useApp((s) => s.settings.terminalFontSize)
   // Not the stored setting, which can be 'system': the concrete mode being
   // painted, so an OS-level flip under 'system' repaints open terminals too.
@@ -470,6 +471,8 @@ export function useTerminalSession(
   const termRef = useRef<Terminal | null>(null)
   // Where the shell says its editable input begins, from the OSC 133 marks.
   const promptRef = useRef<PromptState>(NO_PROMPT)
+  /** What was last written to the store, so only changes are published. */
+  const publishedPrompt = useRef<boolean | null>(null)
   // Read through a ref so toggling the setting reaches the live listener
   // without rebuilding the terminal and dropping the session.
   const clickToMove = useApp((s) => s.settings.terminalClickToMove === true)
@@ -584,6 +587,18 @@ export function useTerminalSession(
           // click handler the position is stale.
           cols: term.cols
         })
+        // "At a prompt" is `133;B` seen and no command running since. Published
+        // only when it CHANGES: this runs on every prompt and every command,
+        // and a store write per mark would re-render every pane in the window.
+        // A shell that emits no marks never publishes anything, which leaves
+        // the Files view's follow-folder button saying it cannot work here —
+        // the honest answer, since there is no way to know where a typed line
+        // would land.
+        const at = promptRef.current.inputRow !== null && !promptRef.current.running
+        if (tabId && at !== publishedPrompt.current) {
+          publishedPrompt.current = at
+          setTabPrompt(tabId, at)
+        }
       }
       // False, not true: this is an observation, and other handlers (or xterm's
       // own future support) should still see the sequence.
@@ -713,6 +728,10 @@ export function useTerminalSession(
     const sessionId = `sess-${transport.key}-${crypto.randomUUID()}`
     sessionRef.current = sessionId
     setOnline(false)
+    // A new session has said nothing yet: whatever the last one reported about
+    // its prompt does not describe this one.
+    publishedPrompt.current = null
+    if (tabId) setTabPrompt(tabId, null)
 
     if (generation > 0) term.write(RESET_STALE_MODES + '\r\n')
     term.writeln(
@@ -761,8 +780,12 @@ export function useTerminalSession(
       setOnline(false)
       setDead(why ? englishT('hooks.terminalSession.closedWhy', { why }) : englishT('hooks.terminalSession.closed'))
       // A closed session is not one anything should write to — the Files
-      // pane's cd button reads this to know whether a shell is there.
-      if (tabId) setTabSession(tabId, null)
+      // pane's follow-folder button reads this to know whether a shell is there
+      // and at a prompt.
+      if (tabId) {
+        setTabSession(tabId, null)
+        setTabPrompt(tabId, null)
+      }
     })
 
     transport.onLifecycle?.('connecting')
@@ -779,7 +802,10 @@ export function useTerminalSession(
       offData()
       offStatus()
       offClose()
-      if (tabId) setTabSession(tabId, null)
+      if (tabId) {
+        setTabSession(tabId, null)
+        setTabPrompt(tabId, null)
+      }
       sessionRef.current = null
       transport.close(sessionId)
     }

@@ -10,6 +10,7 @@ import {
   type WriteStream
 } from 'node:fs'
 import {
+  chmod,
   lstat,
   mkdir,
   open,
@@ -676,7 +677,7 @@ async function copyOne(
   // `planCopy` with no existing file opens the temporary copy beside the
   // target; the rename then lands it under the free name, which nothing is
   // using by construction.
-  const plan = await planCopy({ dest: to }, false)
+  const plan = await planCopy({ dest: to }, false, st.mode)
   if (plan.needs) throw new LocalizedError('main.localFiles.cannotWriteCopy')
   send(0, st.size)
   try {
@@ -721,7 +722,12 @@ export async function localFilesCopyAny(
     const toRoot = canonical(to)
     if (toRoot === fromRoot || toRoot.startsWith(fromRoot + sep))
       throw new LocalizedError('main.localFiles.alreadyInFolder')
+    // The copied folder keeps the source's mode, so a 0700 directory does not
+    // come back as 0755 and a shared one does not become private. mkdir alone
+    // applies the process umask, which is what this used to lose.
+    const mode = (await stat(from)).mode & 0o7777
     await mkdir(to)
+    await chmod(to, mode).catch(() => {})
     const entries = await readdir(from, { withFileTypes: true })
     const files = entries.filter((e) => e.isFile()).map((e) => e.name)
     for (let i = 0; i < files.length && !signal.aborted; i++) {
@@ -985,7 +991,14 @@ async function resolveTarget(to: string): Promise<{ dest: string; existing?: Sta
 
 async function planCopy(
   { dest, existing }: { dest: string; existing?: Stats },
-  inPlace: boolean
+  inPlace: boolean,
+  /**
+   * The mode a new copy gets, taken from the file it copies. Without it the
+   * temporary file is created with the process umask (0644), so copying an
+   * executable left it unrunnable and the user had to chmod it back by hand.
+   * An overwrite keeps the mode of the file being replaced, as before.
+   */
+  mode?: number
 ): Promise<CopyPlan> {
   if (inPlace) {
     const write = createWriteStream(dest)
@@ -1015,6 +1028,10 @@ async function planCopy(
       await discard()
       return { dest, needs: 'owner', ...inert }
     }
+  } else if (mode !== undefined) {
+    // Best effort: a filesystem without POSIX modes (FAT32) has nothing to
+    // set, and the copy itself is complete either way.
+    await fh.chmod(mode & 0o7777).catch(() => {})
   }
   return { dest, tmp, write: fh.createWriteStream(), commit: () => rename(tmp, dest), discard }
 }

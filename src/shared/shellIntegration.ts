@@ -304,6 +304,41 @@ export function cdLine(path: string): string | null {
   return ` cd '${path.replace(/'/g, `'\\''`)}'`
 }
 
+/**
+ * The same line for a LOCAL shell, in whatever dialect that shell reads.
+ *
+ * A POSIX shell, and a bash pretending to be one under Git Bash or MSYS2, take
+ * `cdLine` as it is. cmd and PowerShell cannot: they have no single quotes, no
+ * `\'` escape, and different ideas about which characters are special. And a
+ * WSL shell lives on the other side of a path translation — its C: is not the
+ * same as cmd's C: — so it gets its own path and its own quoting.
+ *
+ * `kind` is a closed union, and the branch for each returns one of a small
+ * number of fixed shapes with the path inside; nothing about the path can
+ * select a different command. A path that cannot be quoted for that shell
+ * returns null, and the caller says so rather than typing something broken.
+ */
+export function cdLineFor(kind: LocalShellKind, path: string): string | null {
+  if (kind === 'cmd') {
+    // cmd has no escaping inside a quoted path at all; a double quote or a
+    // percent would be parsed as syntax, so those are refused. `cd /d` so a
+    // drive change works, and no single quotes: cmd does not strip them.
+    // eslint-disable-next-line no-control-regex
+    if (/[\x00-\x1f\x7f"%\r\n]/.test(path)) return null
+    return ` cd /d "${path}"`
+  }
+  if (kind === 'powershell' || kind === 'pwsh') {
+    // PowerShell's escape inside a double-quoted string is a backtick, so the
+    // path is single-quoted instead — where the only escape is a doubled `'`.
+    // `-LiteralPath` so a name with `[` or `*` is not read as a wildcard.
+    // eslint-disable-next-line no-control-regex
+    if (/[\x00-\x1f\x7f]/.test(path)) return null
+    return ` Set-Location -LiteralPath '${path.replace(/'/g, "''")}'`
+  }
+  // posix, gitbash, msys2 and wsl are all POSIX shells once the path is right.
+  return cdLine(path)
+}
+
 // ---------------------------------------------------------------------------
 // Parsing, for the renderer
 // ---------------------------------------------------------------------------

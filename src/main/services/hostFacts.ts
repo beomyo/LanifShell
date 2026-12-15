@@ -233,6 +233,28 @@ export class HostFactsReader {
    * "No processes on the host" is never true and would be the more alarming
    * and entirely fabricated answer.
    */
+  /**
+   * The previous sample's per-process network counters, per target.
+   *
+   * Kept here rather than in the renderer because the poll lives here too: a
+   * renderer remount (switching tabs, closing the monitor and reopening it)
+   * would otherwise lose the baseline and show a blank rate for one poll every
+   * time the panel came back. Keyed by the connection's own identity so two
+   * hosts never subtract one another's counters. Bounded to a handful of
+   * entries so a long-lived app does not accumulate one per host ever visited.
+   */
+  private readonly netPrev = new Map<
+    string,
+    { at: number; byPid: Record<number, { tx: number; rx: number }> }
+  >()
+
+  private netKey(cfg: unknown): string {
+    if (typeof cfg !== 'object' || cfg === null) return ''
+    const c = cfg as Record<string, unknown>
+    if (c.local === true) return 'local'
+    return [c.serverId ?? '', c.host ?? '', c.port ?? ''].join('|')
+  }
+
   async processes(cfg: unknown): Promise<RemoteProcessesInfo | { error: string }> {
     try {
       const r = await this.deps.exec(cfg, PROCESS_LIST_CMD, HOST_FACTS_TIMEOUT_MS)
@@ -243,6 +265,22 @@ export class HostFactsReader {
       const parsed = parseProcessList(merged)
       if (parsed.processes.length === 0) {
         return { error: 'the server returned an empty process list' }
+      }
+      if (parsed.netSupported) {
+        const key = this.netKey(cfg)
+        const prev = key ? this.netPrev.get(key) : undefined
+        if (prev) parsed.netPrev = prev
+        if (key) {
+          const byPid: Record<number, { tx: number; rx: number }> = {}
+          for (const p of parsed.processes) {
+            if (p.net) byPid[p.pid] = p.net
+          }
+          this.netPrev.set(key, { at: parsed.capturedAt, byPid })
+          if (this.netPrev.size > 32) {
+            const oldest = this.netPrev.keys().next().value
+            if (oldest !== undefined) this.netPrev.delete(oldest)
+          }
+        }
       }
       return parsed
     } catch (e) {

@@ -36,6 +36,13 @@ export interface RemoteProcess {
    * about the process that nobody made.
    */
   cwd?: string
+  /**
+   * Cumulative TCP bytes this process's sockets have sent and received, as the
+   * host reported them. Absent when the host could not report per-socket
+   * counters (no `ss`, or a platform without it). Rates are derived from two
+   * consecutive reads by the panel, not stored here.
+   */
+  net?: { tx: number; rx: number }
 }
 
 export interface RemoteProcessesInfo {
@@ -44,6 +51,18 @@ export interface RemoteProcessesInfo {
   total: number
   /** When the read landed, epoch ms. */
   capturedAt: number
+  /**
+   * True when the host answered with the socket-counter section. False means
+   * the per-process network column has no data source on this host, which the
+   * panel says rather than showing a row of zeroes as if it were idle.
+   */
+  netSupported: boolean
+  /**
+   * The previous read's per-pid byte counters, attached by the reader in main
+   * (not by the parser) so the panel can turn cumulative totals into a rate.
+   * Absent on the first read and whenever the counters could not be matched.
+   */
+  netPrev?: { at: number; byPid: Record<number, { tx: number; rx: number }> }
 }
 
 /** A busy host can run thousands of threads. `ps` output is capped rather than
@@ -75,6 +94,34 @@ export const MAX_PROCESSES = 2000
  */
 const LOC_MARK = '===OM_PROC_LOC==='
 
+/** Where the per-socket byte-counter listing starts. */
+const NET_MARK = '===OM_PROC_NET==='
+
+/**
+ * The awk program that turns `ss -tinp` into one compact line per socket:
+ * `pid bytes_sent bytes_received`. The raw `-i` info line is ~300 bytes of
+ * TCP statistics per socket and would blow the transport's output cap on a
+ * busy host; the parser only needs the two counters and the owning pid.
+ *
+ * The header line (when `-H` is unsupported and the fallback runs) carries no
+ * `pid=`, so it leaves `pid` empty and prints nothing. An info line follows
+ * its socket line and is printed once with the pids collected from that line.
+ * Loopback sockets are skipped: traffic between two processes on the same host
+ * is not link bandwidth, and counting it makes local databases look like the
+ * busiest network clients.
+ */
+const NET_AWK = [
+  'BEGIN{pid=""}',
+  '/^[ \t]/{tx=0; rx=0;',
+  'for(i=1;i<=NF;i++){if($i ~ /^bytes_sent:/) tx=substr($i,12); else if($i ~ /^bytes_received:/) rx=substr($i,16)}',
+  'if(pid!=""){n=split(pid,a,","); for(j=1;j<=n;j++) print a[j], tx+0, rx+0}',
+  'pid=""; next}',
+  '{pid="";',
+  'if($4 ~ /^(127\\.|\\[::1\\]|\\[::ffff:127\\.)/ || $5 ~ /^(127\\.|\\[::1\\]|\\[::ffff:127\\.)/) next;',
+  'line=$0;',
+  'while(match(line, /pid=[0-9]+/)){p=substr(line, RSTART+4, RLENGTH-4); if(pid=="") pid=p; else pid=pid "," p; line=substr(line, RSTART+RLENGTH)}}'
+].join(' ')
+
 export const PROCESS_LIST_CMD = [
   'LC_ALL=C ps -eww -o pid,ppid,user,pcpu,pmem,rss,vsz,stat,etime,args 2>/dev/null',
   '|| LC_ALL=C ps -axww -o pid,ppid,user,pcpu,pmem,rss,vsz,stat,etime,command 2>/dev/null',
@@ -89,7 +136,15 @@ export const PROCESS_LIST_CMD = [
   // runs the user's login shell, which on many servers is zsh. A host without
   // /proc prints the marker and nothing after it, which parses as "the host
   // did not report locations" rather than as a failure.
-  '; if [ -d /proc/1 ]; then LC_ALL=C ls -l /proc/[0-9]*/cwd 2>/dev/null; fi'
+  '; if [ -d /proc/1 ]; then LC_ALL=C ls -l /proc/[0-9]*/cwd 2>/dev/null; fi',
+  // Per-socket byte counters, for the real-time per-process network column.
+  // Linux-only: `ss` is the one portable-enough tool that reports bytes per
+  // socket together with the owning pid, and it only exists on Linux. A host
+  // without it still prints the marker, so the parser can tell "reported no
+  // sockets" from "could not report at all" — the panel says the column is
+  // unavailable instead of drawing zeroes for every process.
+  `; echo ${NET_MARK}`,
+  '; if command -v ss >/dev/null 2>&1; then { LC_ALL=C ss -tinpH 2>/dev/null || LC_ALL=C ss -tinp 2>/dev/null; } | LC_ALL=C awk \'' + NET_AWK + '\'; fi'
 ].join(' ')
 
 /** Ten columns, command last. */
@@ -148,6 +203,34 @@ function clampPath(s: string, max = 1024): string {
  */
 const CWD_LINE = /\/proc\/(\d+)\/cwd -> (.*)$/
 
+/** One line from the awk net listing: `pid bytes_sent bytes_received`. */
+const NET_LINE = /^(\d+)\s+(\d+)\s+(\d+)\s*$/
+
+function parseNetBytes(text: string): Map<number, { tx: number; rx: number }> {
+  const map = new Map<number, { tx: number; rx: number }>()
+  const lines = text.split('\n')
+  // Drop an unterminated tail for the same reason parseLocations does: a read
+  // cut off mid-line is a half-written number, not a small one.
+  if (!text.endsWith('\n')) lines.pop()
+  for (const raw of lines) {
+    const m = NET_LINE.exec(raw)
+    if (!m) continue
+    const pid = Number(m[1])
+    const tx = Number(m[2])
+    const rx = Number(m[3])
+    if (!Number.isInteger(pid) || pid <= 0) continue
+    if (!Number.isFinite(tx) || !Number.isFinite(rx)) continue
+    const cur = map.get(pid)
+    if (cur) {
+      cur.tx += tx
+      cur.rx += rx
+    } else {
+      map.set(pid, { tx, rx })
+    }
+  }
+  return map
+}
+
 function parseLocations(text: string): Map<number, string> {
   const map = new Map<number, string>()
   // Only lines the host finished. A read cut off by the transport's output cap
@@ -178,13 +261,17 @@ export function parseProcessList(output: string, now = Date.now()): RemoteProces
   const processes: RemoteProcess[] = []
   let total = 0
 
-  // The location listing follows the table behind a marker. It is optional:
-  // a read cut short by the transport's output cap loses the tail, which is
-  // the listing — the table above it survives, and its rows show no location
-  // rather than a wrong one.
-  const markAt = output.indexOf(LOC_MARK)
-  const table = markAt === -1 ? output : output.slice(0, markAt)
-  const locations = markAt === -1 ? null : parseLocations(output.slice(markAt + LOC_MARK.length))
+  // The location listing and the socket counters follow the table behind
+  // markers. Both are optional: a read cut short by the transport's output cap
+  // loses the tail — the table above it survives, and its rows show no
+  // location or no network speed rather than a wrong one.
+  const netAt = output.indexOf(NET_MARK)
+  const beforeNet = netAt === -1 ? output : output.slice(0, netAt)
+  const netBytes = netAt === -1 ? null : parseNetBytes(output.slice(netAt + NET_MARK.length))
+  const markAt = beforeNet.indexOf(LOC_MARK)
+  const table = markAt === -1 ? beforeNet : beforeNet.slice(0, markAt)
+  const locations =
+    markAt === -1 ? null : parseLocations(beforeNet.slice(markAt + LOC_MARK.length))
 
   for (const raw of table.split('\n')) {
     if (!raw.trim()) continue
@@ -234,10 +321,17 @@ export function parseProcessList(output: string, now = Date.now()): RemoteProces
     }
   }
 
+  if (netBytes) {
+    for (const p of processes) {
+      const net = netBytes.get(p.pid)
+      if (net) p.net = net
+    }
+  }
+
   // Nothing here guarantees ordering; the panel sorts. Memory first gives a
   // sensible default for anyone who opens it and reads the top of the list.
   processes.sort((a, b) => b.rss - a.rss)
-  return { processes, total, capturedAt: now }
+  return { processes, total, capturedAt: now, netSupported: netBytes !== null }
 }
 
 /** KiB → a short human string. Kept here so main and the panel agree. */

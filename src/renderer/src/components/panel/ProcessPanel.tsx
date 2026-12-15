@@ -14,7 +14,7 @@ import {
 } from 'lucide-react'
 import { useActiveHost } from './ActiveHostMetrics'
 import { useT } from '../../lib/i18n'
-import { clsx } from '../../lib/format'
+import { bytes as formatBytes, clsx, rate } from '../../lib/format'
 import { sshTargetFor } from '../../lib/ssh'
 import { ContextMenu, type MenuEntry } from '../connections/ContextMenu'
 import { Switch } from '../common/Switch'
@@ -44,13 +44,14 @@ type SortKey =
   | 'mem'
   | 'rss'
   | 'vsz'
+  | 'net'
   | 'state'
   | 'elapsed'
   | 'command'
   | 'cwd'
 
 /** Columns whose interesting end is the large one. */
-const NUMERIC: SortKey[] = ['pid', 'ppid', 'cpu', 'mem', 'rss', 'vsz', 'elapsed']
+const NUMERIC: SortKey[] = ['pid', 'ppid', 'cpu', 'mem', 'rss', 'vsz', 'net', 'elapsed']
 
 const SORT_LABEL: Record<SortKey, string> = {
   pid: 'PID',
@@ -60,6 +61,7 @@ const SORT_LABEL: Record<SortKey, string> = {
   mem: 'MEM%',
   rss: 'RSS',
   vsz: 'VSZ',
+  net: 'NET',
   state: 'STATE',
   elapsed: 'ELAPSED',
   command: 'COMMAND',
@@ -77,6 +79,7 @@ const COLUMN_IDS: SortKey[] = [
   'mem',
   'rss',
   'vsz',
+  'net',
   'state',
   'elapsed',
   'command',
@@ -93,6 +96,7 @@ const DEFAULT_WIDTHS: Record<SortKey, number> = {
   mem: 60,
   rss: 78,
   vsz: 78,
+  net: 196,
   state: 52,
   elapsed: 84,
   command: 320,
@@ -149,7 +153,14 @@ function pctTone(pct: number): string {
   return pct >= 50 ? 'var(--danger)' : pct >= 20 ? 'var(--warn)' : 'var(--text)'
 }
 
-function compare(a: RemoteProcess, b: RemoteProcess, key: SortKey): number {
+type NetRate = { rx: number; tx: number }
+
+function compare(
+  a: RemoteProcess,
+  b: RemoteProcess,
+  key: SortKey,
+  netRates?: Map<number, NetRate> | null
+): number {
   switch (key) {
     case 'pid':
       return a.pid - b.pid
@@ -163,6 +174,17 @@ function compare(a: RemoteProcess, b: RemoteProcess, key: SortKey): number {
       return a.rss - b.rss
     case 'vsz':
       return a.vsz - b.vsz
+    case 'net': {
+      // Sorted by the rate currently on screen, not by the cumulative
+      // counters: the question this column answers is "who is using the
+      // bandwidth now", and a process that transferred a lot an hour ago
+      // should not outrank one that is busy this second. The rates are
+      // passed in, so a pinned table keeps the ordering of the sample it is
+      // showing.
+      const ra = netRates?.get(a.pid)
+      const rb = netRates?.get(b.pid)
+      return (ra ? ra.rx + ra.tx : 0) - (rb ? rb.rx + rb.tx : 0)
+    }
     case 'elapsed':
       return elapsedSeconds(a.elapsed) - elapsedSeconds(b.elapsed)
     case 'state':
@@ -177,6 +199,36 @@ function compare(a: RemoteProcess, b: RemoteProcess, key: SortKey): number {
       // real paths by accident.
       return (a.cwd ?? '').localeCompare(b.cwd ?? '')
   }
+}
+
+/** How a process's live network speed is drawn in the NET column. */
+function NetRateCell({
+  supported,
+  rates,
+  pid,
+  unsupportedLabel
+}: {
+  supported: boolean
+  rates: Map<number, NetRate> | null
+  pid: number
+  unsupportedLabel: string
+}): React.JSX.Element {
+  if (!supported) {
+    return (
+      <span className="faint" title={unsupportedLabel}>
+        —
+      </span>
+    )
+  }
+  if (rates === null) return <span className="faint">…</span>
+  const nr = rates.get(pid)
+  if (!nr || (nr.rx === 0 && nr.tx === 0)) return <span className="faint">—</span>
+  return (
+    <span title={`↓ ${rate(nr.rx)}  ↑ ${rate(nr.tx)}`} className="net-active">
+      {nr.rx > 0 && <span>↓{rate(nr.rx)} </span>}
+      {nr.tx > 0 && <span>↑{rate(nr.tx)}</span>}
+    </span>
+  )
 }
 
 /**
@@ -206,6 +258,19 @@ export function ProcessPanel({
   const server = useActiveHost().server
 
   const [data, setData] = useState<RemoteProcessesInfo | null>(null)
+  /**
+   * Per-process network rate, bytes per second, derived from two consecutive
+   * samples of the host's cumulative socket counters. Null until a second
+   * sample has landed — the first read has no earlier value to subtract, and
+   * showing 0 B/s for that one poll would read as "nothing is using the link".
+   */
+  const [netRates, setNetRates] = useState<Map<number, NetRate> | null>(null)
+  /**
+   * Whether the last sample said the host reports per-socket counters. Kept
+   * beside the data rather than derived from it, so a pinned table keeps the
+   * answer it was pinned with.
+   */
+  const [netSupported, setNetSupported] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
   const [filter, setFilter] = useState('')
@@ -275,6 +340,8 @@ export function ProcessPanel({
     setError(null)
     setFilter('')
     setExpanded(null)
+    setNetRates(null)
+    setNetSupported(true)
   }, [server?.id])
 
   useEffect(() => {
@@ -298,6 +365,7 @@ export function ProcessPanel({
           setError(res.error)
         } else if (res) {
           setData(res)
+          setNetSupported(res.netSupported)
           setError(null)
         }
       } catch (e) {
@@ -320,6 +388,34 @@ export function ProcessPanel({
     // tears this effect down and runs it again, which reads at once rather
     // than waiting out whatever was left of the interval.
   }, [server, real, nonce, visible, pinned])
+
+  // Derive per-process rates from the new sample and the previous one the
+  // reader in main attached. The counters are cumulative per socket, so the
+  // rate is the delta over the wall time between the two reads. A counter that
+  // went backwards means the socket closed (or the process restarted) between
+  // samples; that delta is treated as zero rather than as a huge negative
+  // rate. The previous sample lives in main, so closing and reopening the
+  // monitor does not blank the column for one poll.
+  useEffect(() => {
+    if (!data) return
+    const prev = data.netPrev
+    if (!prev || !data.netSupported) {
+      setNetRates(null)
+      return
+    }
+    const dt = (data.capturedAt - prev.at) / 1000
+    if (dt <= 0.2) return
+    const rates = new Map<number, NetRate>()
+    for (const p of data.processes) {
+      if (!p.net) continue
+      const was = prev.byPid[p.pid]
+      if (!was) continue
+      const rx = Math.max(0, p.net.rx - was.rx) / dt
+      const tx = Math.max(0, p.net.tx - was.tx) / dt
+      if (rx > 0 || tx > 0) rates.set(p.pid, { rx, tx })
+    }
+    setNetRates(rates)
+  }, [data])
 
   // Classify once per sample rather than inside two filters and a counter.
   const classified = useMemo(
@@ -344,9 +440,11 @@ export function ProcessPanel({
           p.command.toLowerCase().includes(q) ||
           (p.cwd ?? '').toLowerCase().includes(q)
       )
-    list.sort((a, b) => (desc ? compare(b, a, sortKey) : compare(a, b, sortKey)))
+    list.sort((a, b) =>
+      desc ? compare(b, a, sortKey, netRates) : compare(a, b, sortKey, netRates)
+    )
     return list
-  }, [classified, filter, sortKey, desc, hideSystem])
+  }, [classified, filter, sortKey, desc, hideSystem, netRates])
 
   if (!server) {
     return (
@@ -552,6 +650,10 @@ export function ProcessPanel({
           </div>
         )}
 
+        {data && !netSupported && (
+          <div className="process-note">{t('processes.remote.netUnsupported')}</div>
+        )}
+
         {error && (
           <div className="process-note danger">
             <AlertTriangle size={14} /> {t('processes.remote.failed')}: <span className="mono">{error}</span>
@@ -597,6 +699,7 @@ export function ProcessPanel({
                       <SortHead label="MEM%" k="mem" right hint={t('panel.processes.hint.mem')} />
                       <SortHead label="RSS" k="rss" right hint={t('panel.processes.hint.rss')} />
                       <SortHead label="VSZ" k="vsz" right hint={t('panel.processes.hint.vsz')} />
+                      <SortHead label="NET" k="net" right hint={t('panel.processes.hint.net')} />
                       <SortHead label="STATE" k="state" hint={t('panel.processes.hint.state')} />
                       <SortHead label="ELAPSED" k="elapsed" hint={t('panel.processes.hint.elapsed')} />
                       <SortHead label="COMMAND" k="command" hint={t('panel.processes.hint.command')} />
@@ -633,6 +736,14 @@ export function ProcessPanel({
                             </td>
                             <td className="pcell num mono">{formatKiB(p.rss)}</td>
                             <td className="pcell num mono">{formatKiB(p.vsz)}</td>
+                            <td className="pcell num mono net-cell">
+                              <NetRateCell
+                                supported={netSupported}
+                                rates={netRates}
+                                pid={p.pid}
+                                unsupportedLabel={t('processes.remote.netUnsupported')}
+                              />
+                            </td>
                             <td className="pcell mono">{p.state}</td>
                             <td className="pcell mono">{p.elapsed}</td>
                             <td className="pcell mono ellipsis" title={p.command}>
@@ -644,7 +755,7 @@ export function ProcessPanel({
                           </tr>
                           {open && (
                             <tr key={`${p.pid}-detail`} className="process-detail-row">
-                              <td colSpan={12}>
+                              <td colSpan={13}>
                                 <div className="process-detail">
                                   <div>
                                     <span className="faint">PID</span>
@@ -680,6 +791,28 @@ export function ProcessPanel({
                                     <span className="faint">VSZ</span>
                                     <span className="mono">{formatKiB(p.vsz)}</span>
                                   </div>
+                                  <div>
+                                    <span className="faint">{t('processes.remote.net')}</span>
+                                    <span className="mono">
+                                      {!netSupported
+                                        ? '—'
+                                        : netRates === null
+                                          ? '…'
+                                          : (() => {
+                                              const nr = netRates.get(p.pid)
+                                              if (!nr || (nr.rx === 0 && nr.tx === 0)) return '—'
+                                              return `↓ ${rate(nr.rx)}  ↑ ${rate(nr.tx)}`
+                                            })()}
+                                    </span>
+                                  </div>
+                                  {p.net && (
+                                    <div>
+                                      <span className="faint">{t('processes.remote.netTotal')}</span>
+                                      <span className="mono">
+                                        ↓ {formatBytes(p.net.rx)} ↑ {formatBytes(p.net.tx)}
+                                      </span>
+                                    </div>
+                                  )}
                                   <div>
                                     <span className="faint">STATE</span>
                                     <span className="mono">{p.state}</span>

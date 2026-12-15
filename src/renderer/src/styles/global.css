@@ -6194,6 +6194,15 @@ body:has(.palette-scrim) .toasts:not(.in-slot) {
 .pcell.num {
   text-align: right;
 }
+/* Live per-process network speed. Coloured only while the process is actually
+   moving bytes, so a table of dashes stays quiet and the one busy row stands
+   out. */
+.net-cell {
+  font-size: var(--fs-xs);
+}
+.net-cell .net-active {
+  color: var(--accent);
+}
 .pcell.narrow {
   width: 22px;
   color: var(--text-faint);

@@ -28,8 +28,8 @@
  * fish's history and bash's `#<epoch>` timestamp lines all carry a time per
  * command, so a command can be matched to the login whose window contains it.
  * A history file without timestamps (the default bash file) is reported as
- * untimed and its newest entries are shown only as clearly unattributed
- * context, never as this session's commands.
+ * untimed; its newest entries are listed on the command subpage with no time
+ * and marked unmatched, never attributed to a session.
  *
  * On Windows, 4688 process-creation events carry the command line when
  * process-creation auditing is enabled; they are matched the same way by user
@@ -89,8 +89,11 @@ export interface LogonDetail {
   failure?: string
 }
 
-/** One command line a session's owner ran, from shell history or process auditing. */
-export interface SessionCommand {
+/** One command line collected from shell history or process auditing. */
+export interface CommandRecord {
+  /** Stable opaque identity used when the record is deleted locally. */
+  id: string
+  user: string
   /** Host wall-clock time as YYYY-MM-DD HH:mm:ss, or null when the history had no timestamp. */
   at: string | null
   atMs: number | null
@@ -98,25 +101,21 @@ export interface SessionCommand {
   command: string
   /** The source that recorded it: bash, zsh, fish or windows. */
   source: string
+  /** True when a timestamped command fell inside a login window. */
+  matched: boolean
+  /** The matched login's terminal, source address and time, when matched. */
+  loginAt?: string
+  tty?: string
+  from?: string
 }
 
-/**
- * What a session's owner ran, best effort.
- *
- * `commands` are timestamped entries inside this login's window. `unattributed`
- * are the newest entries from a history file without timestamps — they belong
- * to the user, not necessarily to this login, and are labelled as such. Only
- * the user's newest login carries the unattributed list so it is not repeated
- * on every row.
- */
-export interface SessionActivity {
-  commands: SessionCommand[]
-  unattributed: SessionCommand[]
-  /** Shells whose history was read for this user, e.g. ["bash", "zsh"]. */
+/** What could be read while collecting command history. */
+export interface CommandHistorySummary {
+  /** Shells whose history was read, e.g. ["bash", "zsh"]. */
   shells: string[]
-  /** The user's history contained entries without timestamps. */
+  /** Some history entries had no timestamp. */
   untimed: boolean
-  /** A history source existed for this user but could not be read. */
+  /** Some history file existed but could not be read. */
   denied: boolean
 }
 
@@ -137,7 +136,6 @@ export interface LoginRecord {
   active: boolean
   durationSec: number | null
   detail?: LogonDetail
-  activity?: SessionActivity
 }
 
 export interface FailedLoginRecord {
@@ -186,6 +184,10 @@ export interface LoginHistoryInfo {
   accounts: AccountLastLogin[]
   /** Sessions logged in right now. */
   online: OnlineSession[]
+  /** Commands collected from shell history or Windows 4688, newest first. */
+  commands: CommandRecord[]
+  /** What could be read while collecting the command list. */
+  commandsSummary: CommandHistorySummary
   /** Start of wtmp coverage as YYYY-MM-DD HH:mm:ss (host sentence as fallback). */
   historyWindow: string | null
   /** Start of btmp coverage as YYYY-MM-DD HH:mm:ss (host sentence as fallback). */
@@ -200,6 +202,77 @@ export interface LoginHistoryInfo {
   tzOffsetMinutes: number | null
   /** Host clock when the probe ran, epoch ms. */
   hostNow: number | null
+}
+
+/** Record identities and command ids hidden from this app's view on one host. */
+export interface LoginHistorySuppression {
+  records: string[]
+  commands: string[]
+}
+
+/** Two 53-bit string hashes — stable across runs and cheap in shared code. */
+function cyrb53(str: string, seed: number): number {
+  let h1 = 0xdeadbeef ^ seed
+  let h2 = 0x41c6ce57 ^ seed
+  for (let i = 0; i < str.length; i++) {
+    const ch = str.charCodeAt(i)
+    h1 = Math.imul(h1 ^ ch, 2654435761)
+    h2 = Math.imul(h2 ^ ch, 1597334677)
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909)
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909)
+  return 4294967296 * (2097151 & h2) + (h1 >>> 0)
+}
+
+function stableHash(parts: Array<string | number | null | undefined>): string {
+  const s = JSON.stringify(parts)
+  return `${cyrb53(s, 0).toString(36)}-${cyrb53(s, 1).toString(36)}`
+}
+
+/** Identity of one login/system record, independent of its logout time. */
+export function loginRecordId(
+  r: Pick<LoginRecord, 'kind' | 'user' | 'tty' | 'from' | 'loginAt'>
+): string {
+  return stableHash(['login', r.kind, r.user, r.tty, r.from, r.loginAt])
+}
+
+export function failedRecordId(r: Pick<FailedLoginRecord, 'user' | 'tty' | 'from' | 'at'>): string {
+  return stableHash(['failed', r.user, r.tty, r.from, r.at])
+}
+
+export function accountRecordId(
+  a: Pick<AccountLastLogin, 'user' | 'tty' | 'from' | 'at' | 'never'>
+): string {
+  return stableHash(['account', a.user, a.tty, a.from, a.never ? null : a.at])
+}
+
+/**
+ * Remove locally deleted records from one read. The host's own files are
+ * never touched: deletion is an app-side suppression list keyed by the
+ * record's stable identity, applied again after every refresh.
+ */
+export function applyLoginHistorySuppression(
+  info: LoginHistoryInfo,
+  suppression: LoginHistorySuppression
+): LoginHistoryInfo {
+  const deletedRecords = new Set(suppression.records)
+  const deletedCommands = new Set(suppression.commands)
+  if (deletedRecords.size === 0 && deletedCommands.size === 0) return info
+  return {
+    ...info,
+    records: deletedRecords.size
+      ? info.records.filter((r) => !deletedRecords.has(loginRecordId(r)))
+      : info.records,
+    failed: deletedRecords.size
+      ? info.failed.filter((r) => !deletedRecords.has(failedRecordId(r)))
+      : info.failed,
+    accounts: deletedRecords.size
+      ? info.accounts.filter((a) => !deletedRecords.has(accountRecordId(a)))
+      : info.accounts,
+    commands: deletedCommands.size
+      ? info.commands.filter((c) => !deletedCommands.has(c.id))
+      : info.commands
+  }
 }
 
 /** Row caps applied on the host before sending. */
@@ -1255,10 +1328,10 @@ function mergeOnline(who: OnlineSession[], w: Map<string, WInfo>): OnlineSession
 }
 
 // ---------------------------------------------------------------------------
-// Session command history
+// Command history
 // ---------------------------------------------------------------------------
 
-const HISTORY_UNATTRIBUTED_MAX = 30
+const HISTORY_UNATTRIBUTED_MAX = 200
 const HISTORY_COMMAND_MAX = 300
 
 interface TimedHistoryEntry {
@@ -1269,11 +1342,17 @@ interface TimedHistoryEntry {
   source: string
 }
 
+interface UntimedHistoryEntry {
+  user: string
+  command: string
+  source: string
+}
+
 interface UserHistory {
   shells: Set<string>
   untimed: boolean
   denied: boolean
-  unattributed: SessionCommand[]
+  untimedCommands: UntimedHistoryEntry[]
 }
 
 interface ParsedShellHistory {
@@ -1425,7 +1504,7 @@ function parseShellHistory(
   const ensure = (user: string): UserHistory => {
     let meta = users.get(user)
     if (!meta) {
-      meta = { shells: new Set(), untimed: false, denied: false, unattributed: [] }
+      meta = { shells: new Set(), untimed: false, denied: false, untimedCommands: [] }
       users.set(user, meta)
     }
     return meta
@@ -1465,10 +1544,10 @@ function parseShellHistory(
       for (const item of parsed.untimed) {
         const command = text(item, HISTORY_COMMAND_MAX)
         if (!command) continue
-        meta.unattributed.push({ at: null, atMs: null, command, source: file.shell })
+        meta.untimedCommands.push({ user: file.user, command, source: file.shell })
       }
-      if (meta.unattributed.length > HISTORY_UNATTRIBUTED_MAX) {
-        meta.unattributed = meta.unattributed.slice(-HISTORY_UNATTRIBUTED_MAX)
+      if (meta.untimedCommands.length > HISTORY_UNATTRIBUTED_MAX) {
+        meta.untimedCommands = meta.untimedCommands.slice(-HISTORY_UNATTRIBUTED_MAX)
       }
     }
   }
@@ -1476,94 +1555,107 @@ function parseShellHistory(
 }
 
 /**
- * Attach command history to login records.
+ * Build the flat command list.
  *
- * A command belongs to the most recent login of that user that started at or
- * before it and had not ended yet. The most recent login is the best guess
- * when a user has two sessions open at once; a command before every login or
- * outside every window is dropped rather than pinned on the wrong session.
- * A record whose logout was never recorded keeps absorbing until a newer login
- * starts, because a session with "gone - no logout" was still open as far as
- * the host's own records know.
+ * Every timestamped entry is kept, matched to the most recent login of that
+ * user whose window contains it when one exists (a command before every login
+ * or outside every window is still shown, just unmatched). Untimestamped
+ * entries are kept as unmatched too. The most recent login is the best guess
+ * when a user has two sessions open at once, and a record whose logout was
+ * never recorded keeps absorbing until a newer login starts.
+ *
+ * IDs are stable hashes of the record's fields, so a local deletion still
+ * matches the same entry after the next refresh.
  */
-function attachActivity(
+function buildCommandRecords(
   records: LoginRecord[],
   entries: TimedHistoryEntry[],
-  users: Map<string, UserHistory>,
+  untimed: UntimedHistoryEntry[],
   hostNow: number | null,
   userKey: (user: string) => string
-): void {
-  const byUser = new Map<string, LoginRecord[]>()
+): CommandRecord[] {
+  const windows = new Map<string, { rec: LoginRecord; loginMs: number; endMs: number | null }[]>()
   for (const r of records) {
-    if (r.kind !== 'login' || !r.user) continue
+    if (r.kind !== 'login' || !r.user || r.loginMs === null) continue
     const key = userKey(r.user)
-    let list = byUser.get(key)
+    let list = windows.get(key)
     if (!list) {
       list = []
-      byUser.set(key, list)
+      windows.set(key, list)
     }
-    list.push(r)
+    list.push({ rec: r, loginMs: r.loginMs, endMs: r.logoutMs ?? (r.active ? hostNow : null) })
   }
-  for (const [key, list] of byUser) {
-    const meta = users.get(key)
-    const newest = list.reduce<LoginRecord | null>(
-      (best, r) =>
-        best === null || (r.loginMs ?? -Infinity) > (best.loginMs ?? -Infinity) ? r : best,
-      null
-    )
-    for (const r of list) {
-      r.activity = {
-        commands: [],
-        unattributed: newest === r && meta ? meta.unattributed.map((c) => ({ ...c })) : [],
-        shells: meta ? [...meta.shells] : [],
-        untimed: meta?.untimed ?? false,
-        denied: meta?.denied ?? false
-      }
-    }
-  }
-  const windows = new Map<
-    string,
-    { rec: LoginRecord; loginMs: number; endMs: number | null }[]
-  >()
-  for (const [key, list] of byUser) {
-    const rows = list
-      .filter((r): r is LoginRecord & { loginMs: number } => r.loginMs !== null)
-      .sort((a, b) => a.loginMs - b.loginMs)
-      .map((r) => ({
-        rec: r,
-        loginMs: r.loginMs,
-        endMs: r.logoutMs ?? (r.active ? hostNow : null)
-      }))
-    windows.set(key, rows)
-  }
+  for (const list of windows.values()) list.sort((a, b) => a.loginMs - b.loginMs)
+
+  const out: Omit<CommandRecord, 'id'>[] = []
   for (const entry of entries) {
     const rows = windows.get(userKey(entry.user))
-    if (!rows || rows.length === 0) continue
     let match: LoginRecord | null = null
-    let matchLogin = -Infinity
-    for (const w of rows) {
-      if (w.loginMs > entry.atMs) break
-      if (w.endMs !== null && entry.atMs > w.endMs) continue
-      if (w.loginMs >= matchLogin) {
-        match = w.rec
-        matchLogin = w.loginMs
+    if (rows) {
+      let matchLogin = -Infinity
+      for (const w of rows) {
+        if (w.loginMs > entry.atMs) break
+        if (w.endMs !== null && entry.atMs > w.endMs) continue
+        if (w.loginMs >= matchLogin) {
+          match = w.rec
+          matchLogin = w.loginMs
+        }
       }
     }
-    if (!match || !match.activity) continue
-    match.activity.commands.push({
+    out.push({
+      user: entry.user,
       at: entry.at,
       atMs: entry.atMs,
       command: entry.command,
-      source: entry.source
+      source: entry.source,
+      matched: match !== null,
+      ...(match
+        ? {
+            loginAt: match.loginAt,
+            ...(match.tty ? { tty: match.tty } : {}),
+            ...(match.from ? { from: match.from } : {})
+          }
+        : {})
     })
   }
-  for (const list of byUser.values()) {
-    for (const r of list) {
-      if (r.activity && r.activity.commands.length > 1) {
-        r.activity.commands.sort((a, b) => (a.atMs ?? 0) - (b.atMs ?? 0))
-      }
-    }
+  for (const item of untimed) {
+    out.push({
+      user: item.user,
+      at: null,
+      atMs: null,
+      command: item.command,
+      source: item.source,
+      matched: false
+    })
   }
+  out.sort((a, b) => {
+    if (a.atMs !== null && b.atMs !== null) return b.atMs - a.atMs
+    if (a.atMs !== null) return -1
+    if (b.atMs !== null) return 1
+    return a.user.localeCompare(b.user) || a.source.localeCompare(b.source)
+  })
+  const occurrences = new Map<string, number>()
+  return out.map((item) => {
+    const tuple = JSON.stringify([item.user, item.atMs, item.source, item.command])
+    const occurrence = occurrences.get(tuple) ?? 0
+    occurrences.set(tuple, occurrence + 1)
+    return {
+      ...item,
+      id: stableHash(['cmd', item.user, item.atMs, item.source, occurrence, item.command])
+    }
+  })
+}
+
+function summarizeCommandHistory(users: Map<string, UserHistory>): CommandHistorySummary {
+  const shells = new Set<string>()
+  let untimed = false
+  let denied = false
+  for (const meta of users.values()) {
+    for (const s of meta.shells) shells.add(s)
+    if (meta.untimed) untimed = true
+    if (meta.denied) denied = true
+  }
+  return { shells: [...shells].sort(), untimed, denied }
 }
 
 function parseMeta(content: string): HostClock {
@@ -1661,8 +1753,6 @@ function parsePosixHistory(output: string): LoginHistoryInfo {
     })
   }
   sortByTimeDesc(records, (r) => r.loginMs)
-  const history = parseShellHistory(section(output, 'HIST'), clock)
-  attachActivity(records, history.entries, history.users, clock.hostNow, (u) => u)
 
   const btmp = section(output, 'BTMP')
   const failedSource = readSourceState(output, 'BTMP', LOGIN_HISTORY_LIMITS.failed)
@@ -1714,12 +1804,26 @@ function parsePosixHistory(output: string): LoginHistoryInfo {
   const online = mergeOnline(whoRows, wRows)
   sortByTimeDesc(online, (s) => s.loginMs)
 
+  const history = parseShellHistory(section(output, 'HIST'), clock)
+  const untimedCommands: UntimedHistoryEntry[] = []
+  for (const meta of history.users.values()) untimedCommands.push(...meta.untimedCommands)
+  const commands = buildCommandRecords(
+    records,
+    history.entries,
+    untimedCommands,
+    clock.hostNow,
+    (u) => u
+  )
+  const commandsSummary = summarizeCommandHistory(history.users)
+
   return {
     platform: 'posix',
     records,
     failed,
     accounts,
     online,
+    commands,
+    commandsSummary,
     historyWindow,
     failedWindow,
     sources: {
@@ -1830,6 +1934,8 @@ function windowsUnavailable(detail: string): LoginHistoryInfo {
     failed: [],
     accounts: [],
     online: [],
+    commands: [],
+    commandsSummary: { shells: [], untimed: false, denied: false },
     historyWindow: null,
     failedWindow: null,
     sources: {
@@ -1973,19 +2079,14 @@ function parseWindowsHistory(raw: unknown): LoginHistoryInfo {
     null,
     false
   )
-  const historyUsers = new Map<string, UserHistory>()
-  if (processSource.state === 'denied') {
-    for (const rec of records) {
-      if (!rec.user) continue
-      historyUsers.set(rec.user.toLowerCase(), {
-        shells: new Set(),
-        untimed: false,
-        denied: true,
-        unattributed: []
-      })
-    }
+  const commands = buildCommandRecords(records, commandEntries, [], hostNow, (u) =>
+    u.toLowerCase()
+  )
+  const commandsSummary: CommandHistorySummary = {
+    shells: [],
+    untimed: false,
+    denied: processSource.state === 'denied'
   }
-  attachActivity(records, commandEntries, historyUsers, hostNow, (u) => u.toLowerCase())
 
   const scanned = asNumber(r.scanned)
   const security = windowsSourceState(
@@ -2002,6 +2103,8 @@ function parseWindowsHistory(raw: unknown): LoginHistoryInfo {
     failed,
     accounts: [],
     online,
+    commands,
+    commandsSummary,
     historyWindow: null,
     failedWindow: null,
     sources: {

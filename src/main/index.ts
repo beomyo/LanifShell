@@ -44,6 +44,7 @@ import {
   wireFolderShares
 } from './services/reverseMount'
 import { parseShares } from '../shared/localMounts'
+import { applyLoginHistorySuppression } from '../shared/loginHistory'
 import type { KeyboardRequest } from './services/ssh'
 import { atomicWriteFileSync } from './services/atomicWrite'
 import {
@@ -82,6 +83,11 @@ import {
 } from './services/sftp'
 import { metricsSample, metricsDisconnect, metricsDisposeAll } from './services/metrics'
 import { HostFactsReader } from './services/hostFacts'
+import {
+  getLoginHistorySuppression,
+  loginHistoryHostKey,
+  suppressLoginHistory
+} from './services/loginHistoryStore'
 import { DiskUsageReader } from './services/diskUsage'
 import { FleetSampler, fleetCached, setActiveFleetSampler } from './services/fleetSampler'
 import type { AutoStartSettings, AutoStartState } from '../shared/autostart'
@@ -2526,9 +2532,21 @@ ipcMain.handle('fleet:sysinfo', (_e, cfg: unknown) =>
 )
 // Login history: wtmp/btmp/lastlog/who on POSIX, or the Windows Security log
 // and logon sessions for this machine. Asked for when the monitor opens, not
-// sampled — see HostFactsReader.loginHistory.
-ipcMain.handle('fleet:login-history', (_e, cfg: unknown) =>
-  hostFactsReader.loginHistory(onDemandTarget(cfg))
+// sampled — see HostFactsReader.loginHistory. Records deleted in this app are
+// filtered out here, before the renderer sees them.
+ipcMain.handle('fleet:login-history', async (_e, cfg: unknown) => {
+  const target = onDemandTarget(cfg)
+  const info = await hostFactsReader.loginHistory(target)
+  if ('error' in info) return info
+  return applyLoginHistorySuppression(
+    info,
+    getLoginHistorySuppression(loginHistoryHostKey(target))
+  )
+})
+// Hide selected login/failed/account records or command records from this
+// app's view for one host. The host's own logs and history files are untouched.
+ipcMain.handle('fleet:login-history-suppress', (_e, cfg: unknown, payload: unknown) =>
+  suppressLoginHistory(loginHistoryHostKey(onDemandTarget(cfg)), payload)
 )
 // Temperatures, GPUs, RAID, ZFS and disk health. On demand for the same
 // reason: none of it belongs on a two-second poll, and most hosts have none.

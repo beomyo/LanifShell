@@ -1,23 +1,30 @@
 import { Fragment, useEffect, useMemo, useState } from 'react'
-import { AlertTriangle, ChevronRight, LogIn, Loader2, Search, X } from 'lucide-react'
+import { createPortal } from 'react-dom'
+import { AlertTriangle, ChevronRight, LogIn, Loader2, Search, Trash2, X } from 'lucide-react'
+import { Modal } from '../common/Modal'
+import { toast } from '../../store/toast'
 import { useActiveHost } from './ActiveHostMetrics'
 import { sshTargetFor } from '../../lib/ssh'
 import { clsx } from '../../lib/format'
 import { useT } from '../../lib/i18n'
 import { LOCAL_ID, LOCAL_TARGET } from '../../../../shared/execTarget'
 import type { MessageKey, Translate } from '../../../../shared/i18n'
-import type {
-  AccountLastLogin,
-  FailedLoginRecord,
-  LoginHistoryInfo,
-  LoginRecord,
-  LoginSourceStatus,
-  LogonDetail,
-  OnlineSession
+import {
+  accountRecordId,
+  failedRecordId,
+  loginRecordId,
+  type AccountLastLogin,
+  type CommandRecord,
+  type FailedLoginRecord,
+  type LoginHistoryInfo,
+  type LoginRecord,
+  type LoginSourceStatus,
+  type LogonDetail,
+  type OnlineSession
 } from '../../../../shared/loginHistory'
 import type { Server } from '../../types'
 
-type LoginTab = 'logins' | 'failed' | 'accounts' | 'system'
+type LoginTab = 'logins' | 'failed' | 'commands' | 'accounts' | 'system'
 
 function targetFor(server: Server): ReturnType<typeof sshTargetFor> {
   return server.id === LOCAL_ID
@@ -64,9 +71,43 @@ function detailFields(d?: LogonDetail): Array<string | number | null | undefined
   return d ? [d.logonType, d.domain, d.auth, d.process, d.workstation, d.sessionId, d.failure] : []
 }
 
-function matchesQuery(q: string, fields: Array<string | number | null | undefined>): boolean {
-  if (!q) return true
-  return fields.some((f) => f !== null && f !== undefined && String(f).toLowerCase().includes(q))
+interface FilterTerm {
+  value: string
+  exclude: boolean
+}
+
+/** Split a filter query into include and exclude terms (`-x` / `!x`). */
+function parseFilter(raw: string): FilterTerm[] {
+  const terms: FilterTerm[] = []
+  for (const tok of raw.trim().toLowerCase().split(/\s+/).filter(Boolean)) {
+    if (tok.length > 1 && (tok[0] === '-' || tok[0] === '!')) {
+      terms.push({ value: tok.slice(1), exclude: true })
+    } else {
+      terms.push({ value: tok, exclude: false })
+    }
+  }
+  return terms
+}
+
+function matchesFilter(
+  terms: FilterTerm[],
+  fields: Array<string | number | null | undefined>
+): boolean {
+  if (terms.length === 0) return true
+  const haystack = fields
+    .filter((f): f is string | number => f !== null && f !== undefined)
+    .map((f) => String(f).toLowerCase())
+  for (const term of terms) {
+    const hit = haystack.some((f) => f.includes(term.value))
+    if (term.exclude ? hit : !hit) return false
+  }
+  return true
+}
+
+function sameIp(a: string, b: string): boolean {
+  const x = a.trim().toLowerCase()
+  const y = b.trim().toLowerCase()
+  return x !== '' && x === y
 }
 
 function sessionTitle(s: OnlineSession, t: Translate): string {
@@ -367,129 +408,20 @@ function LoginGroupRow({
   )
 }
 
-function SessionDetail({
-  r,
-  t,
-  isWindows
-}: {
-  r: LoginRecord
-  t: Translate
-  isWindows: boolean
-}): React.JSX.Element {
-  const a = r.activity
-  const commands = a?.commands ?? []
-  const unattributed = a?.unattributed ?? []
-  const shells = a?.shells ?? []
-  const hasAny = commands.length > 0 || unattributed.length > 0
-  return (
-    <div className="mon-login-detail">
-      {commands.length > 0 && (
-        <>
-          <div className="mon-login-cmds-head" title={shells.join(', ') || undefined}>
-            {t('panel.monitor.logins.commands.title', { count: commands.length })}
-          </div>
-          <ol className="mon-login-cmds">
-            {commands.map((c, i) => (
-              <li className="mon-login-cmd" key={`${c.atMs ?? 0}|${i}`}>
-                <span className="mon-login-cmd-time mono faint" title={c.source}>
-                  {c.at ? c.at.slice(5) : '—'}
-                </span>
-                <code className="mon-login-cmd-text mono" title={c.command}>
-                  {c.command}
-                </code>
-              </li>
-            ))}
-          </ol>
-        </>
-      )}
-      {unattributed.length > 0 && (
-        <>
-          <div className="mon-login-cmds-head faint">
-            {t('panel.monitor.logins.commands.untimedList', { count: unattributed.length })}
-          </div>
-          <ol className="mon-login-cmds">
-            {unattributed.map((c, i) => (
-              <li className="mon-login-cmd" key={`${c.source}|${i}`}>
-                <code className="mon-login-cmd-text mono" title={c.command}>
-                  {c.command}
-                </code>
-              </li>
-            ))}
-          </ol>
-        </>
-      )}
-      {!hasAny && (
-        <div className="mon-login-cmd-note">
-          {a?.denied
-            ? t('panel.monitor.logins.commands.denied')
-            : a?.untimed
-              ? t('panel.monitor.logins.commands.untimed')
-              : isWindows
-                ? t('panel.monitor.logins.commands.noneWindows')
-                : t('panel.monitor.logins.commands.none')}
-        </div>
-      )}
-      {hasAny && commands.length > 0 && a?.untimed && (
-        <div className="mon-login-cmd-note">{t('panel.monitor.logins.commands.untimed')}</div>
-      )}
-      {hasAny && a?.denied && (
-        <div className="mon-login-cmd-note">{t('panel.monitor.logins.commands.denied')}</div>
-      )}
-    </div>
-  )
-}
-
 function SessionRow({
   r,
   t,
-  open = false,
-  onToggle,
-  nested = false,
-  isWindows = false
+  nested = false
 }: {
   r: LoginRecord
   t: Translate
-  open?: boolean
-  onToggle?: () => void
   nested?: boolean
-  isWindows?: boolean
 }): React.JSX.Element {
   const isSystem = r.kind !== 'login'
-  const expandable = !isSystem && onToggle !== undefined
   const terminal = isSystem ? '—' : terminalLabel(r.tty, r.detail, t)
-  const cmdCount = r.activity?.commands.length ?? 0
-  const label = open
-    ? t('panel.monitor.logins.commands.collapse')
-    : cmdCount > 0
-      ? t('panel.monitor.logins.commands.expandCount', { count: cmdCount })
-      : t('panel.monitor.logins.commands.expand')
-  const row = (
-    <div
-      className={clsx(
-        'mon-login-row',
-        'mon-login-grid-logins',
-        nested && 'mon-login-nested',
-        expandable && 'mon-login-clickable',
-        open && 'open'
-      )}
-      {...(expandable
-        ? {
-            role: 'button',
-            tabIndex: 0,
-            'aria-expanded': open,
-            title: label,
-            onClick: onToggle,
-            onKeyDown: (e: React.KeyboardEvent<HTMLDivElement>) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault()
-                onToggle?.()
-              }
-            }
-          }
-        : {})}
-    >
+  return (
+    <div className={clsx('mon-login-row', 'mon-login-grid-logins', nested && 'mon-login-nested')}>
       <span className="mon-login-cell user">
-        {expandable && <ChevronRight size={11} className={clsx('mon-login-chev', open && 'open')} />}
         {isSystem ? <KindChip kind={r.kind} t={t} /> : r.user || '—'}
       </span>
       <span className="mon-login-cell mono">{terminal}</span>
@@ -504,12 +436,47 @@ function SessionRow({
       <LogonDetailLine detail={r.detail} t={t} />
     </div>
   )
-  if (!expandable) return row
+}
+
+function CommandRow({
+  c,
+  t,
+  onDelete
+}: {
+  c: CommandRecord
+  t: Translate
+  onDelete: () => void
+}): React.JSX.Element {
+  const sessionTitleText = c.matched
+    ? [c.tty, c.from, c.loginAt].filter(Boolean).join(' · ')
+    : undefined
   return (
-    <>
-      {row}
-      {open && <SessionDetail r={r} t={t} isWindows={isWindows} />}
-    </>
+    <div className="mon-login-row mon-login-grid-commands">
+      <span className="mon-login-cell mono faint" title={sessionTitleText}>
+        {c.at || '—'}
+      </span>
+      <span className="mon-login-cell user">{c.user || '—'}</span>
+      <span className="mon-login-cell mono" title={sessionTitleText}>
+        {c.tty || '—'}
+      </span>
+      <span className="mon-login-cell mono faint">
+        {c.source === 'windows' ? 'Windows' : c.source}
+      </span>
+      <code className="mon-login-cell mono mon-login-cmd-text" title={c.command}>
+        {c.command}
+      </code>
+      <span className="mon-login-cell mon-login-cmd-actions">
+        <button
+          type="button"
+          className="icon-btn xs mon-login-del"
+          title={t('panel.monitor.logins.commands.delete')}
+          aria-label={t('panel.monitor.logins.commands.delete')}
+          onClick={onDelete}
+        >
+          <Trash2 size={12} />
+        </button>
+      </span>
+    </div>
   )
 }
 
@@ -643,15 +610,17 @@ function AccountRow({ a, t }: { a: AccountLastLogin; t: Translate }): React.JSX.
  * between samples, and on a large host `last`/`lastlog` are not reads to repeat
  * every couple of seconds over the connection a terminal is typing on.
  *
- * Four views share one read: wtmp logins (and reboot/shutdown records), btmp
- * failed attempts, lastlog's last login per account, and who is online now.
- * Each source carries its own state, so an unreadable btmp says it needs root
- * instead of pretending there have been no failed logins.
+ * Five views share one read: wtmp logins (and reboot/shutdown records), btmp
+ * failed attempts, the commands collected from shell history / 4688, lastlog's
+ * last login per account, and who is online now. Each source carries its own
+ * state, so an unreadable btmp says it needs root instead of pretending there
+ * have been no failed logins.
  *
  * Consecutive records from the same source address collapse into one row;
- * expanding it shows the individual logins or failed attempts. Each login can
- * then be expanded to show the commands its owner ran, when the host left a
- * timestamped history (or 4688 events on Windows).
+ * expanding it shows the individual logins or failed attempts. Commands live on
+ * their own subpage. The filter accepts include and exclude terms (`-ip` hides
+ * an address); deleting an IP's access records or a single command record hides
+ * them in this app only and never rewrites the host's logs or history files.
  */
 export function LoginHistoryPanel({
   visible = true,
@@ -667,12 +636,18 @@ export function LoginHistoryPanel({
   const [tab, setTab] = useState<LoginTab>('logins')
   const [query, setQuery] = useState('')
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set())
+  const [deleteIpOpen, setDeleteIpOpen] = useState(false)
+  const [deleteIpInput, setDeleteIpInput] = useState('')
+  const [pendingDeleteCommand, setPendingDeleteCommand] = useState<CommandRecord | null>(null)
   const real = server?.demo === false
 
   useEffect(() => {
     setTab('logins')
     setQuery('')
     setExpanded(new Set())
+    setDeleteIpOpen(false)
+    setDeleteIpInput('')
+    setPendingDeleteCommand(null)
   }, [server?.id])
 
   useEffect(() => {
@@ -703,25 +678,29 @@ export function LoginHistoryPanel({
   const system = useMemo(() => (records ?? []).filter((r) => r.kind !== 'login'), [records])
   const failedAll = val?.failed
   const accountsAll = val?.accounts
+  const commandsAll = val?.commands
   const failed = useMemo(() => failedAll ?? [], [failedAll])
   const accounts = useMemo(() => accountsAll ?? [], [accountsAll])
+  const commands = useMemo(() => commandsAll ?? [], [commandsAll])
   const online = val?.online ?? []
   const isWindows = val?.platform === 'windows'
+  const cfg = server && real ? targetFor(server) : null
 
   const tabs = useMemo(() => {
     const list: { id: LoginTab; label: string; count: number }[] = [
       { id: 'logins', label: t('panel.monitor.logins.tab.logins'), count: logins.length },
-      { id: 'failed', label: t('panel.monitor.logins.tab.failed'), count: failed.length }
+      { id: 'failed', label: t('panel.monitor.logins.tab.failed'), count: failed.length },
+      { id: 'commands', label: t('panel.monitor.logins.tab.commands'), count: commands.length }
     ]
     if (!isWindows) {
       list.push({ id: 'accounts', label: t('panel.monitor.logins.tab.accounts'), count: accounts.length })
       list.push({ id: 'system', label: t('panel.monitor.logins.tab.system'), count: system.length })
     }
     return list
-  }, [t, logins.length, failed.length, accounts.length, system.length, isWindows])
+  }, [t, logins.length, failed.length, commands.length, accounts.length, system.length, isWindows])
 
   const currentTab: LoginTab = tabs.some((item) => item.id === tab) ? tab : 'logins'
-  const q = query.trim().toLowerCase()
+  const terms = useMemo(() => parseFilter(query), [query])
   const toggleExpanded = (key: string): void => {
     setExpanded((prev) => {
       const next = new Set(prev)
@@ -734,7 +713,7 @@ export function LoginHistoryPanel({
   const shownLogins = useMemo(
     () =>
       logins.filter((r) =>
-        matchesQuery(q, [
+        matchesFilter(terms, [
           r.user,
           r.tty,
           r.from,
@@ -742,12 +721,10 @@ export function LoginHistoryPanel({
           r.logoutAt,
           r.status,
           logonTypeLabel(r.detail?.logonType, t),
-          ...detailFields(r.detail),
-          ...(r.activity?.commands.map((c) => c.command) ?? []),
-          ...(r.activity?.unattributed.map((c) => c.command) ?? [])
+          ...detailFields(r.detail)
         ])
       ),
-    [logins, q, t]
+    [logins, terms, t]
   )
   const loginItems = useMemo(
     () => groupConsecutiveFrom(shownLogins, 'login', (r) => r.loginAt),
@@ -756,7 +733,7 @@ export function LoginHistoryPanel({
   const shownFailed = useMemo(
     () =>
       failed.filter((r) =>
-        matchesQuery(q, [
+        matchesFilter(terms, [
           r.user,
           r.tty,
           r.from,
@@ -765,16 +742,23 @@ export function LoginHistoryPanel({
           ...detailFields(r.detail)
         ])
       ),
-    [failed, q, t]
+    [failed, terms, t]
   )
   const failedItems = useMemo(
     () => groupConsecutiveFrom(shownFailed, 'failed', (r) => r.at),
     [shownFailed]
   )
+  const shownCommands = useMemo(
+    () =>
+      commands.filter((c) =>
+        matchesFilter(terms, [c.user, c.at, c.source, c.command, c.tty, c.from, c.loginAt])
+      ),
+    [commands, terms]
+  )
   const shownAccounts = useMemo(
     () =>
       accounts.filter((a) =>
-        matchesQuery(q, [
+        matchesFilter(terms, [
           a.user,
           a.tty,
           a.from,
@@ -782,31 +766,139 @@ export function LoginHistoryPanel({
           a.never ? t('panel.monitor.logins.never') : ''
         ])
       ),
-    [accounts, q, t]
+    [accounts, terms, t]
   )
   const shownSystem = useMemo(
     () =>
       system.filter((r) =>
-        matchesQuery(q, [r.kind, r.user, r.tty, r.from, r.loginAt, r.logoutAt, r.status])
+        matchesFilter(terms, [r.kind, r.user, r.tty, r.from, r.loginAt, r.logoutAt, r.status])
       ),
-    [system, q]
+    [system, terms]
   )
 
-  const sourceKind: 'history' | 'failed' | 'accounts' =
-    currentTab === 'failed' ? 'failed' : currentTab === 'accounts' ? 'accounts' : 'history'
-  const source = val
-    ? sourceKind === 'failed'
-      ? val.sources.failed
-      : sourceKind === 'accounts'
-        ? val.sources.accounts
-        : val.sources.history
-    : null
-  const notice = val && source ? sourceNotice(t, sourceKind, source, val.platform) : null
+  const ipInput = deleteIpInput.trim().toLowerCase()
+  const ipStats = useMemo(() => {
+    if (!val || !ipInput) return { logins: 0, failed: 0, accounts: 0, commands: 0, total: 0 }
+    const loginCount = val.records.filter(
+      (r) => r.kind === 'login' && sameIp(r.from, ipInput)
+    ).length
+    const failedCount = val.failed.filter((r) => sameIp(r.from, ipInput)).length
+    const accountCount = val.accounts.filter((a) => sameIp(a.from, ipInput)).length
+    const commandCount = val.commands.filter((c) => sameIp(c.from ?? '', ipInput)).length
+    return {
+      logins: loginCount,
+      failed: failedCount,
+      accounts: accountCount,
+      commands: commandCount,
+      total: loginCount + failedCount + accountCount + commandCount
+    }
+  }, [val, ipInput])
+  const availableIps = useMemo(() => {
+    if (!val) return []
+    const counts = new Map<string, { ip: string; count: number }>()
+    const bump = (from: string): void => {
+      const ip = from.trim()
+      if (!ip) return
+      const key = ip.toLowerCase()
+      const cur = counts.get(key)
+      if (cur) cur.count++
+      else counts.set(key, { ip, count: 1 })
+    }
+    for (const r of val.records) if (r.kind === 'login') bump(r.from)
+    for (const r of val.failed) bump(r.from)
+    for (const a of val.accounts) bump(a.from)
+    for (const c of val.commands) if (c.from) bump(c.from)
+    return [...counts.values()]
+      .sort((a, b) => b.count - a.count || a.ip.localeCompare(b.ip))
+      .slice(0, 24)
+  }, [val])
+
+  const suppressRemote = async (payload: {
+    records?: string[]
+    commands?: string[]
+  }): Promise<boolean> => {
+    if (!cfg) return false
+    const res = await window.lanifshell?.fleet?.suppressLoginHistory?.(cfg, payload)
+    if (!res || !res.ok) {
+      toast(t('panel.monitor.logins.deleteFailed', { error: res?.error || '—' }), 'error')
+      return false
+    }
+    return true
+  }
+
+  const deleteIpRecords = async (): Promise<void> => {
+    if (!val || !ipInput) return
+    const recordKeys: string[] = []
+    for (const r of val.records) {
+      if (r.kind === 'login' && sameIp(r.from, ipInput)) recordKeys.push(loginRecordId(r))
+    }
+    for (const r of val.failed) if (sameIp(r.from, ipInput)) recordKeys.push(failedRecordId(r))
+    for (const a of val.accounts) if (sameIp(a.from, ipInput)) recordKeys.push(accountRecordId(a))
+    const commandKeys = val.commands
+      .filter((c) => sameIp(c.from ?? '', ipInput))
+      .map((c) => c.id)
+    if (recordKeys.length === 0 && commandKeys.length === 0) return
+    if (!(await suppressRemote({ records: recordKeys, commands: commandKeys }))) return
+    const keys = new Set(recordKeys)
+    const cmdKeys = new Set(commandKeys)
+    setInfo((prev) => {
+      if (!prev || 'error' in prev) return prev
+      return {
+        ...prev,
+        records: prev.records.filter((r) => !keys.has(loginRecordId(r))),
+        failed: prev.failed.filter((r) => !keys.has(failedRecordId(r))),
+        accounts: prev.accounts.filter((a) => !keys.has(accountRecordId(a))),
+        commands: prev.commands.filter((c) => !cmdKeys.has(c.id))
+      }
+    })
+    toast(
+      t('panel.monitor.logins.deleteIp.deleted', {
+        ip: ipInput,
+        count: recordKeys.length + commandKeys.length
+      }),
+      'ok'
+    )
+    setDeleteIpOpen(false)
+    setDeleteIpInput('')
+  }
+
+  const deleteCommandRecord = async (c: CommandRecord): Promise<void> => {
+    if (!(await suppressRemote({ commands: [c.id] }))) return
+    setInfo((prev) => {
+      if (!prev || 'error' in prev) return prev
+      return { ...prev, commands: prev.commands.filter((item) => item.id !== c.id) }
+    })
+    toast(t('panel.monitor.logins.commands.deleted'), 'ok')
+    setPendingDeleteCommand(null)
+  }
+
+  const sourceKind: 'history' | 'failed' | 'accounts' | null =
+    currentTab === 'failed'
+      ? 'failed'
+      : currentTab === 'accounts'
+        ? 'accounts'
+        : currentTab === 'commands'
+          ? null
+          : 'history'
+  const source =
+    val && sourceKind
+      ? sourceKind === 'failed'
+        ? val.sources.failed
+        : sourceKind === 'accounts'
+          ? val.sources.accounts
+          : val.sources.history
+      : null
+  const notice =
+    val && source && sourceKind ? sourceNotice(t, sourceKind, source, val.platform) : null
   const onlineSource = val?.sources.online
   const onlineNotice =
     val && onlineSource ? sourceNotice(t, 'online', onlineSource, val.platform) : null
   const windowText =
-    currentTab === 'failed' ? val?.failedWindow : currentTab === 'accounts' ? null : val?.historyWindow
+    currentTab === 'failed'
+      ? val?.failedWindow
+      : currentTab === 'accounts' || currentTab === 'commands'
+        ? null
+        : val?.historyWindow
   const truncatedTotal = source?.truncated === true ? source.total : null
 
   return (
@@ -904,6 +996,16 @@ export function LoginHistoryPanel({
                   <X size={12} />
                 </button>
               )}
+              <button
+                className="btn sm"
+                onClick={() => {
+                  setDeleteIpInput('')
+                  setDeleteIpOpen(true)
+                }}
+                title={t('panel.monitor.logins.deleteIp.title')}
+              >
+                <Trash2 size={11} /> {t('panel.monitor.logins.deleteIp.button')}
+              </button>
               <span className="spacer" />
               <span className="segment">
                 {tabs.map((item) => (
@@ -930,7 +1032,7 @@ export function LoginHistoryPanel({
               ) : currentTab === 'logins' ? (
                 shownLogins.length === 0 ? (
                   <div className="mon-login-empty">
-                    {query
+                    {terms.length > 0
                       ? t('panel.monitor.logins.noMatch')
                       : t('panel.monitor.logins.empty.logins')}
                   </div>
@@ -956,32 +1058,14 @@ export function LoginHistoryPanel({
                           />
                           {expanded.has(item.key) && (
                             <div className="mon-login-group-members">
-                              {item.records.map((r, idx) => {
-                                const key = `${item.key}:${idx}`
-                                return (
-                                  <SessionRow
-                                    key={key}
-                                    r={r}
-                                    t={t}
-                                    nested
-                                    isWindows={isWindows}
-                                    open={expanded.has(key)}
-                                    onToggle={() => toggleExpanded(key)}
-                                  />
-                                )
-                              })}
+                              {item.records.map((r, idx) => (
+                                <SessionRow key={`${item.key}:${idx}`} r={r} t={t} nested />
+                              ))}
                             </div>
                           )}
                         </Fragment>
                       ) : (
-                        <SessionRow
-                          key={item.key}
-                          r={item.record}
-                          t={t}
-                          isWindows={isWindows}
-                          open={expanded.has(item.key)}
-                          onToggle={() => toggleExpanded(item.key)}
-                        />
+                        <SessionRow key={item.key} r={item.record} t={t} />
                       )
                     )}
                   </div>
@@ -989,7 +1073,7 @@ export function LoginHistoryPanel({
               ) : currentTab === 'failed' ? (
                 shownFailed.length === 0 ? (
                   <div className="mon-login-empty">
-                    {query
+                    {terms.length > 0
                       ? t('panel.monitor.logins.noMatch')
                       : t('panel.monitor.logins.empty.failed')}
                   </div>
@@ -1026,10 +1110,54 @@ export function LoginHistoryPanel({
                     )}
                   </div>
                 )
+              ) : currentTab === 'commands' ? (
+                <>
+                  {val.commandsSummary &&
+                    (val.commandsSummary.untimed || val.commandsSummary.denied) && (
+                      <div className="mon-login-notice">
+                        <AlertTriangle size={12} />
+                        <span>
+                          {val.commandsSummary.untimed &&
+                            t('panel.monitor.logins.commands.untimed')}
+                          {val.commandsSummary.untimed && val.commandsSummary.denied && ' '}
+                          {val.commandsSummary.denied &&
+                            t('panel.monitor.logins.commands.denied')}
+                        </span>
+                      </div>
+                    )}
+                  {shownCommands.length === 0 ? (
+                    <div className="mon-login-empty">
+                      {terms.length > 0
+                        ? t('panel.monitor.logins.noMatch')
+                        : isWindows
+                          ? t('panel.monitor.logins.empty.commandsWindows')
+                          : t('panel.monitor.logins.empty.commands')}
+                    </div>
+                  ) : (
+                    <div className="mon-login-table mon-login-commands-table">
+                      <div className="mon-login-row head mon-login-grid-commands">
+                        <span>{t('panel.monitor.logins.col.time')}</span>
+                        <span>{t('panel.monitor.logins.col.user')}</span>
+                        <span>{t('panel.monitor.logins.col.terminal')}</span>
+                        <span>{t('panel.monitor.logins.col.shell')}</span>
+                        <span>{t('panel.monitor.logins.col.command')}</span>
+                        <span />
+                      </div>
+                      {shownCommands.map((c) => (
+                        <CommandRow
+                          key={c.id}
+                          c={c}
+                          t={t}
+                          onDelete={() => setPendingDeleteCommand(c)}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </>
               ) : currentTab === 'accounts' ? (
                 shownAccounts.length === 0 ? (
                   <div className="mon-login-empty">
-                    {query
+                    {terms.length > 0
                       ? t('panel.monitor.logins.noMatch')
                       : t('panel.monitor.logins.empty.accounts')}
                   </div>
@@ -1048,7 +1176,7 @@ export function LoginHistoryPanel({
                 )
               ) : shownSystem.length === 0 ? (
                 <div className="mon-login-empty">
-                  {query
+                  {terms.length > 0
                     ? t('panel.monitor.logins.noMatch')
                     : t('panel.monitor.logins.empty.system')}
                 </div>
@@ -1088,6 +1216,87 @@ export function LoginHistoryPanel({
           </>
         ) : null}
       </div>
+      {deleteIpOpen &&
+        createPortal(
+          <Modal
+            title={t('panel.monitor.logins.deleteIp.title')}
+            onClose={() => {
+              setDeleteIpOpen(false)
+              setDeleteIpInput('')
+            }}
+            confirm={{
+              label: t('common.delete'),
+              destructive: true,
+              disabled: ipStats.total === 0,
+              onClick: () => void deleteIpRecords()
+            }}
+          >
+            <div className="mon-login-delete-ip">
+              <input
+                className="input"
+                autoFocus
+                value={deleteIpInput}
+                onChange={(e) => setDeleteIpInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && ipStats.total > 0) {
+                    e.preventDefault()
+                    void deleteIpRecords()
+                  }
+                }}
+                placeholder={t('panel.monitor.logins.deleteIp.placeholder')}
+              />
+              {availableIps.length > 0 && (
+                <div className="mon-login-ip-chips">
+                  {availableIps.map((item) => (
+                    <button
+                      key={item.ip}
+                      type="button"
+                      className={clsx('chip', ipInput === item.ip.toLowerCase() && 'ok')}
+                      onClick={() => setDeleteIpInput(item.ip)}
+                    >
+                      {item.ip} <span className="faint">{item.count}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+              <p className="s-desc">
+                {ipInput
+                  ? ipStats.total > 0
+                    ? t('panel.monitor.logins.deleteIp.match', {
+                        logins: ipStats.logins,
+                        failed: ipStats.failed,
+                        accounts: ipStats.accounts,
+                        commands: ipStats.commands
+                      })
+                    : t('panel.monitor.logins.deleteIp.none')
+                  : t('panel.monitor.logins.deleteIp.hint')}
+              </p>
+              <p className="s-desc faint">{t('panel.monitor.logins.localOnlyNote')}</p>
+            </div>
+          </Modal>,
+          document.body
+        )}
+      {pendingDeleteCommand &&
+        createPortal(
+          <Modal
+            title={t('panel.monitor.logins.commands.deleteTitle')}
+            subtitle={
+              pendingDeleteCommand.at
+                ? `${pendingDeleteCommand.user} · ${pendingDeleteCommand.at}`
+                : pendingDeleteCommand.user
+            }
+            onClose={() => setPendingDeleteCommand(null)}
+            confirm={{
+              label: t('common.delete'),
+              destructive: true,
+              onClick: () => void deleteCommandRecord(pendingDeleteCommand)
+            }}
+          >
+            <code className="mon-login-delete-cmd mono">{pendingDeleteCommand.command}</code>
+            <p className="s-desc faint">{t('panel.monitor.logins.localOnlyNote')}</p>
+          </Modal>,
+          document.body
+        )}
     </section>
   )
 }

@@ -183,7 +183,7 @@ import type { ListeningPortsInfo } from '../shared/listeningPorts'
 import type { RemoteProcessesInfo } from '../shared/remoteProcesses'
 import type { DiskUsageListing, DiskUsageMeasure } from '../shared/diskUsage'
 import type { SysInfo } from '../shared/sysinfo'
-import type { LoginHistoryInfo } from '../shared/loginHistory'
+import type { LoginHistoryInfo, LoginHistorySuppression } from '../shared/loginHistory'
 import type { HardwareInfo } from '../shared/hardware'
 import type { UnitDetail } from '../shared/unitDetail'
 import type { RdpDesktopSize, RdpTicketResult } from '../shared/rdp'
@@ -1615,6 +1615,12 @@ const api = {
     /** Who has logged into the host: history, failures, last logins and online sessions. */
     loginHistory: (cfg: OnDemandTarget): Promise<LoginHistoryInfo | { error: string }> =>
       ipcRenderer.invoke('fleet:login-history', cfg),
+    /** Hide login records or command records from this app's view on a host. */
+    suppressLoginHistory: (
+      cfg: OnDemandTarget,
+      suppression: Partial<LoginHistorySuppression>
+    ): Promise<{ ok: boolean; error?: string }> =>
+      ipcRenderer.invoke('fleet:login-history-suppress', cfg, suppression),
     /** Temperatures, GPUs, RAID, ZFS and disk health. Asked for on open. */
     hardware: (cfg: OnDemandTarget): Promise<HardwareInfo | { error: string }> =>
       ipcRenderer.invoke('fleet:hardware', cfg),

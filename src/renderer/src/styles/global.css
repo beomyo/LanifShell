@@ -7651,62 +7651,66 @@ body:has(.palette-scrim) .toasts:not(.in-slot) {
   background: var(--bg-input);
   border-left: 2px solid var(--border);
 }
-.mon-login-group-members .mon-login-row:last-child,
-.mon-login-group-members .mon-login-detail:last-child {
+.mon-login-group-members .mon-login-row:last-child {
   border-bottom: 1px solid var(--border-subtle);
 }
-.mon-login-detail {
-  padding: 6px 8px 8px 24px;
-  background: var(--bg-panel);
-  border-bottom: 1px solid var(--border-subtle);
+.mon-login-grid-commands {
+  grid-template-columns:
+    minmax(148px, 1.2fr) minmax(70px, 0.7fr) minmax(56px, 0.55fr)
+    minmax(44px, 0.45fr) minmax(200px, 2.2fr) 26px;
 }
-.mon-login-group-members .mon-login-detail {
-  padding-left: 18px;
-  background: transparent;
-}
-.mon-login-cmds-head {
-  margin-bottom: 3px;
-  color: var(--text-muted);
-  font-size: 10px;
-  font-weight: 650;
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
-}
-.mon-login-cmds {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  max-height: 180px;
-  margin: 0;
-  padding: 0;
-  overflow-y: auto;
-  list-style: none;
-}
-.mon-login-cmd {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-  min-width: 0;
-  font-size: var(--fs-xs);
-}
-.mon-login-cmd-time {
-  flex: none;
-  white-space: nowrap;
+.mon-login-commands-table {
+  min-width: 720px;
 }
 .mon-login-cmd-text {
   min-width: 0;
   color: var(--text);
-  overflow-wrap: anywhere;
-}
-.mon-login-cmd-note {
-  margin-top: 4px;
-  color: var(--text-faint);
   font-size: var(--fs-xs);
   overflow-wrap: anywhere;
 }
-.mon-login-cmds + .mon-login-cmds,
-.mon-login-cmds + .mon-login-cmds-head {
-  margin-top: 6px;
+.mon-login-cmd-actions {
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-end;
+}
+.mon-login-del:hover {
+  color: var(--danger);
+}
+.mon-login-delete-ip {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.mon-login-delete-ip .input {
+  width: 100%;
+}
+.mon-login-ip-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-height: 120px;
+  overflow-y: auto;
+}
+.mon-login-ip-chips .chip {
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.mon-login-ip-chips .chip:hover {
+  background: var(--bg-hover);
+}
+.mon-login-delete-ip .s-desc {
+  margin: 0;
+}
+.mon-login-delete-cmd {
+  display: block;
+  margin-bottom: 8px;
+  padding: 6px 8px;
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  font-size: var(--fs-xs);
+  overflow-wrap: anywhere;
 }
 .mon-login-grid-logins {
   grid-template-columns:

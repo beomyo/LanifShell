@@ -6851,6 +6851,7 @@ body:has(.palette-scrim) .toasts:not(.in-slot) {
     'docker'
     'files'
     'services'
+    'logins'
     'network'
     'ports'
     'processes';
@@ -6897,6 +6898,11 @@ body:has(.palette-scrim) .toasts:not(.in-slot) {
    outranks `.mon-layout > .rp-card`'s fixed height. */
 .mon-layout > .mon-processes {
   height: calc(var(--mon-card-h, 320px) + 120px);
+}
+/* Login history is a table with an online band and filters above it, so like
+   the process table it gets more height than an ordinary card. */
+.mon-layout > .mon-logins {
+  height: calc(var(--mon-card-h, 320px) + 160px);
 }
 /* The overview is the one card that is not a fixed size: its content is four
    compact figures, and stretching either the card or the charts to fill a
@@ -6958,6 +6964,9 @@ body:has(.palette-scrim) .toasts:not(.in-slot) {
 .mon-ports {
   grid-area: ports;
 }
+.mon-logins {
+  grid-area: logins;
+}
 .mon-docker {
   grid-area: docker;
 }
@@ -6978,6 +6987,7 @@ body:has(.palette-scrim) .toasts:not(.in-slot) {
       'overview overview overview overview overview overview overview overview overview overview overview overview'
       'info info info info info info docker docker docker docker docker docker'
       'files files files files files files services services services services services services'
+      'logins logins logins logins logins logins logins logins logins logins logins logins'
       'processes processes processes processes processes processes processes processes processes processes processes processes'
       'network network network network network network ports ports ports ports ports ports';
   }
@@ -6988,6 +6998,7 @@ body:has(.palette-scrim) .toasts:not(.in-slot) {
       'overview overview overview overview overview overview overview overview overview overview overview overview'
       'info info info info info info docker docker docker docker docker docker'
       'files files files files files files services services services services services services'
+      'logins logins logins logins logins logins logins logins logins logins logins logins'
       'processes processes processes processes processes processes processes processes processes processes processes processes'
       'network network network network network network ports ports ports ports ports ports';
   }
@@ -7517,6 +7528,253 @@ body:has(.palette-scrim) .toasts:not(.in-slot) {
   flex: 1 1 auto;
   min-height: 0;
   max-height: none;
+}
+/* ---- Monitor panel: login history ---- */
+.mon-login-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+}
+.mon-login-online {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  min-width: 0;
+  max-height: 78px;
+  padding: 4px 6px;
+  overflow-y: auto;
+  font-size: var(--fs-xs);
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+}
+.mon-login-online-label {
+  flex: none;
+  font-size: 10px;
+  font-weight: 650;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+.mon-login-session {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 1px 5px;
+  overflow: hidden;
+  white-space: nowrap;
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+}
+.mon-login-session .mono,
+.mon-login-session .faint {
+  font-size: var(--fs-xs);
+}
+.mon-login-what {
+  max-width: 180px;
+  overflow: hidden;
+  color: var(--text-muted);
+  text-overflow: ellipsis;
+}
+.mon-login-inline-note {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  color: var(--warn);
+  overflow-wrap: anywhere;
+}
+.mon-login-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+}
+.mon-login-table {
+  min-width: 660px;
+  font-size: var(--fs-xs);
+}
+.mon-login-row {
+  display: grid;
+  align-items: start;
+  gap: 6px;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.mon-login-row:last-child {
+  border-bottom: 0;
+}
+.mon-login-row.head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  font-size: 10px;
+  font-weight: 650;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  background: var(--bg-elevated);
+  border-bottom: 1px solid var(--border);
+}
+.mon-login-row:not(.head):hover {
+  background: var(--bg-hover);
+}
+.mon-login-row.mon-login-clickable {
+  cursor: pointer;
+}
+.mon-login-row.mon-login-clickable:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+.mon-login-chev {
+  display: inline-block;
+  margin-right: 3px;
+  color: var(--text-faint);
+  vertical-align: -1px;
+  transition: transform 0.12s;
+}
+.mon-login-chev.open {
+  transform: rotate(90deg);
+}
+.mon-login-group-members {
+  margin-left: 10px;
+  background: var(--bg-input);
+  border-left: 2px solid var(--border);
+}
+.mon-login-group-members .mon-login-row:last-child,
+.mon-login-group-members .mon-login-detail:last-child {
+  border-bottom: 1px solid var(--border-subtle);
+}
+.mon-login-detail {
+  padding: 6px 8px 8px 24px;
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border-subtle);
+}
+.mon-login-group-members .mon-login-detail {
+  padding-left: 18px;
+  background: transparent;
+}
+.mon-login-cmds-head {
+  margin-bottom: 3px;
+  color: var(--text-muted);
+  font-size: 10px;
+  font-weight: 650;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+.mon-login-cmds {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 180px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.mon-login-cmd {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  font-size: var(--fs-xs);
+}
+.mon-login-cmd-time {
+  flex: none;
+  white-space: nowrap;
+}
+.mon-login-cmd-text {
+  min-width: 0;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.mon-login-cmd-note {
+  margin-top: 4px;
+  color: var(--text-faint);
+  font-size: var(--fs-xs);
+  overflow-wrap: anywhere;
+}
+.mon-login-cmds + .mon-login-cmds,
+.mon-login-cmds + .mon-login-cmds-head {
+  margin-top: 6px;
+}
+.mon-login-grid-logins {
+  grid-template-columns:
+    minmax(80px, 0.9fr) minmax(64px, 0.7fr) minmax(96px, 1.1fr)
+    minmax(168px, 1.5fr) minmax(168px, 1.5fr) minmax(96px, 0.9fr);
+}
+.mon-login-grid-failed {
+  grid-template-columns:
+    minmax(80px, 0.9fr) minmax(78px, 0.8fr) minmax(100px, 1.1fr)
+    minmax(168px, 1.5fr) minmax(150px, 1.3fr);
+}
+.mon-login-grid-accounts {
+  grid-template-columns:
+    minmax(96px, 1fr) minmax(70px, 0.7fr) minmax(120px, 1.2fr)
+    minmax(190px, 1.8fr);
+}
+.mon-login-cell {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.mon-login-cell.user {
+  font-weight: 600;
+  color: var(--text);
+}
+.mon-login-cell.faint {
+  color: var(--text-faint);
+}
+.mon-login-status {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.mon-login-extra {
+  grid-column: 1 / -1;
+  min-width: 0;
+  color: var(--text-faint);
+  font-size: var(--fs-xs);
+  overflow-wrap: anywhere;
+}
+.mon-login-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  color: var(--warn);
+  font-size: var(--fs-xs);
+  overflow-wrap: anywhere;
+}
+.mon-login-notice-detail {
+  color: var(--text-faint);
+  overflow-wrap: anywhere;
+}
+.mon-login-empty {
+  padding: 14px 10px;
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+  text-align: center;
+}
+.mon-login-window {
+  flex: none;
+  display: block;
+  overflow: hidden;
+  color: var(--text-faint);
+  font-size: var(--fs-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 /* ===================== Sidebar host summary ===================== */
 .sidebar-monitor {

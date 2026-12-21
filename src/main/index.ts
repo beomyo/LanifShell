@@ -2524,6 +2524,12 @@ ipcMain.handle('fleet:kill-process', (_e, cfg: unknown, pid: unknown, force: unk
 ipcMain.handle('fleet:sysinfo', (_e, cfg: unknown) =>
   hostFactsReader.sysinfo(onDemandTarget(cfg))
 )
+// Login history: wtmp/btmp/lastlog/who on POSIX, or the Windows Security log
+// and logon sessions for this machine. Asked for when the monitor opens, not
+// sampled — see HostFactsReader.loginHistory.
+ipcMain.handle('fleet:login-history', (_e, cfg: unknown) =>
+  hostFactsReader.loginHistory(onDemandTarget(cfg))
+)
 // Temperatures, GPUs, RAID, ZFS and disk health. On demand for the same
 // reason: none of it belongs on a two-second poll, and most hosts have none.
 ipcMain.handle('fleet:hardware', (_e, cfg: unknown) =>

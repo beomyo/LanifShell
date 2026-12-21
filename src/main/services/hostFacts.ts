@@ -33,6 +33,11 @@ import {
 import { SYSINFO_CMD, parseSysInfo, type SysInfo } from '../../shared/sysinfo'
 import { HARDWARE_CMD, parseHardware, type HardwareInfo } from '../../shared/hardware'
 import {
+  buildLoginHistoryCommand,
+  parseLoginHistory,
+  type LoginHistoryInfo
+} from '../../shared/loginHistory'
+import {
   buildUnitDetailCommand,
   parseUnitDetail,
   type UnitDetail
@@ -302,6 +307,28 @@ export class HostFactsReader {
       }
       const merged = (r.stderr ?? '') === '' ? (r.stdout ?? '') : `${r.stdout ?? ''}\n${r.stderr}`
       return parseSysInfo(merged)
+    } catch (e) {
+      return { error: e instanceof Error ? e.message : String(e) }
+    }
+  }
+
+  /**
+   * Who has logged into this host: wtmp/btmp/lastlog/who on POSIX, or the
+   * Windows Security log and current logon sessions for this machine.
+   *
+   * Asked for when the monitor opens, not sampled, for the same reason as
+   * `sysinfo`: none of it moves on the two-second poll, and on a host with a
+   * long wtmp or many accounts the read walks a file rather than a counter.
+   */
+  async loginHistory(cfg: unknown): Promise<LoginHistoryInfo | { error: string }> {
+    try {
+      const r = await this.deps.exec(cfg, buildLoginHistoryCommand(), HOST_FACTS_TIMEOUT_MS)
+      // A transport failure is not a host with no login history.
+      if (!r.ok && (r.stdout ?? '') === '') {
+        return { error: r.error ?? 'could not reach the server' }
+      }
+      const merged = (r.stderr ?? '') === '' ? (r.stdout ?? '') : `${r.stdout ?? ''}\n${r.stderr}`
+      return parseLoginHistory(merged)
     } catch (e) {
       return { error: e instanceof Error ? e.message : String(e) }
     }

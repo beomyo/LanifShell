@@ -183,6 +183,7 @@ import type { ListeningPortsInfo } from '../shared/listeningPorts'
 import type { RemoteProcessesInfo } from '../shared/remoteProcesses'
 import type { DiskUsageListing, DiskUsageMeasure } from '../shared/diskUsage'
 import type { SysInfo } from '../shared/sysinfo'
+import type { LoginHistoryInfo } from '../shared/loginHistory'
 import type { HardwareInfo } from '../shared/hardware'
 import type { UnitDetail } from '../shared/unitDetail'
 import type { RdpDesktopSize, RdpTicketResult } from '../shared/rdp'
@@ -1611,6 +1612,9 @@ const api = {
     /** Distribution, kernel, CPU, memory and uptime. */
     sysinfo: (cfg: OnDemandTarget): Promise<SysInfo | { error: string }> =>
       ipcRenderer.invoke('fleet:sysinfo', cfg),
+    /** Who has logged into the host: history, failures, last logins and online sessions. */
+    loginHistory: (cfg: OnDemandTarget): Promise<LoginHistoryInfo | { error: string }> =>
+      ipcRenderer.invoke('fleet:login-history', cfg),
     /** Temperatures, GPUs, RAID, ZFS and disk health. Asked for on open. */
     hardware: (cfg: OnDemandTarget): Promise<HardwareInfo | { error: string }> =>
       ipcRenderer.invoke('fleet:hardware', cfg),

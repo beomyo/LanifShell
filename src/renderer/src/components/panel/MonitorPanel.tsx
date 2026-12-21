@@ -15,6 +15,7 @@ import {
 } from 'lucide-react'
 import { Sparkline } from '../common/Sparkline'
 import { DockerPanel } from './DockerPanel'
+import { LoginHistoryPanel } from './LoginHistoryPanel'
 import { ProcessPanel } from './ProcessPanel'
 import { useActiveHost } from './ActiveHostMetrics'
 import { useCapacityReport } from '../../hooks/useCapacityReport'
@@ -663,6 +664,13 @@ export function MonitorPanel({ visible = true }: { visible?: boolean }): React.J
             inventory as the identity table, so it fills the half beside it. */}
         <DockerPanel embedded visible={visible} />
 
+        {/* Who has been on this host, from the host's own login records. It
+            sits between the service list and the process table because a
+            login record is the same kind of slow-moving inventory: asked for
+            when the panel opens, refreshed with the monitor's refresh button,
+            never sampled on the two-second poll. */}
+        <LoginHistoryPanel visible={visible} nonce={nonce} />
+
         {mounts.length > 0 && (
           <section className="rp-card mon-filesystems">
             <h4>
@@ -1116,4 +1124,3 @@ function UnitDetailView({
     </div>
   )
 }
-

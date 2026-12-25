@@ -1,4 +1,5 @@
 import type { DiskMount } from './mounts'
+import type { PowerMetrics } from './power'
 // Shared SSH types used by main, preload and renderer.
 
 /**
@@ -435,6 +436,12 @@ export interface HostMetrics {
   // Which probe produced the listeners, so the UI can say why the process
   // column is empty on a host where only netstat exists and it ran unprivileged.
   listenerSource: 'ss' | 'netstat' | null
+  /**
+   * Per-hardware power draw where the host exposes it without root. Optional
+   * and null on hosts with no RAPL, hwmon power sensor, NVIDIA GPU or battery —
+   * the monitor then omits the power card rather than drawing zero watts.
+   */
+  power?: PowerMetrics | null
 }
 
 // A systemd unit, as reported by `systemctl list-units`.

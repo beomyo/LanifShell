@@ -333,11 +333,17 @@ async function hydrate(): Promise<void> {
 
     // The window layout is remembered too, and like the active workspace it is
     // not stored DATA -- it does not mark a backup stale.
+    // `tabCwd` is deliberately NOT a trigger here. A shell rewrites its cwd on
+    // every prompt (OSC 7), and each change would otherwise schedule a full
+    // save of the data file 400 ms later — disk work on the main process after
+    // every command, on the machine the user is typing on. The cwd is still
+    // written by `save()` whenever something else saves, and `flushSave` runs
+    // on close, hide and pagehide, so the last directory of every pane is
+    // still what comes back after a restart.
     const windowChanged =
       state.tabs !== prev.tabs ||
       state.activeTabId !== prev.activeTabId ||
       state.panes !== prev.panes ||
-      state.tabCwd !== prev.tabCwd ||
       state.recentServerIds !== prev.recentServerIds ||
       state.sidebarWidth !== prev.sidebarWidth ||
       state.sidebarCollapsed !== prev.sidebarCollapsed

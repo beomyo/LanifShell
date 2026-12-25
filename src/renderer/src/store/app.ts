@@ -37,6 +37,7 @@ import type { HttpCheck } from '../../../shared/httpMonitor'
 import type { CicdConnection } from '../../../shared/cicd'
 import type { TerminalScheme } from '../../../shared/terminalTheme'
 import { bridgeHas } from '../lib/bridge'
+import { paneTerminal } from '../lib/terminalViewState'
 import { DEFAULT_SSH_AGENT_SETTINGS, type SshAgentSettings } from '../../../shared/sshAgentHost'
 
 // Clean default: a single empty workspace. No sample servers/tunnels.
@@ -901,6 +902,7 @@ function prunePaneState(s: PaneSlice, doomed: Set<string>): PaneSlice {
       delete tabSession[p.id]
       delete tabCwd[p.id]
       delete tabPrompt[p.id]
+      paneTerminal.clear(p.id)
     }
     delete panes[id]
   }
@@ -1705,8 +1707,11 @@ export const useApp = create<AppState>((set, get) => ({
       if (srcPanes) {
         const copies = srcPanes.panes.map((p) => {
           const copy: Pane = { id: uid('pane'), target: p.target }
-          const cwd = s.tabCwd[p.id]
-          if (cwd) tabCwd[copy.id] = cwd
+          const cwd = paneTerminal.cwd(p.id) ?? s.tabCwd[p.id]
+          if (cwd) {
+            tabCwd[copy.id] = cwd
+            paneTerminal.setCwd(copy.id, cwd)
+          }
           return { from: p.id, copy }
         })
         panes = {
@@ -1907,23 +1912,41 @@ export const useApp = create<AppState>((set, get) => ({
       })
     })),
 
-  setTabSession: (tabId, sessionId) =>
+  // Each of these three is written from a terminal's output parser, several
+  // times per command (OSC 7 on every prompt, OSC 133 at every prompt/command
+  // boundary). Returning a fresh object when nothing changed would re-render
+  // every subscriber of tabCwd/tabPrompt — including the Files pane's whole
+  // table — for a value that is identical. The guards below make a repeated
+  // report free.
+  setTabSession: (tabId, sessionId) => {
+    const next = sessionId ?? undefined
+    if ((get().tabSession[tabId] ?? undefined) === next) return
+    paneTerminal.setSession(tabId, next)
     set((s) => {
-      const next = { ...s.tabSession }
-      if (sessionId) next[tabId] = sessionId
-      else delete next[tabId]
-      return { tabSession: next }
-    }),
+      const tabSession = { ...s.tabSession }
+      if (sessionId) tabSession[tabId] = sessionId
+      else delete tabSession[tabId]
+      return { tabSession }
+    })
+  },
 
-  setTabCwd: (paneId, path) => set((s) => ({ tabCwd: { ...s.tabCwd, [paneId]: path } })),
+  setTabCwd: (paneId, path) => {
+    if (get().tabCwd[paneId] === path) return
+    paneTerminal.setCwd(paneId, path)
+    set((s) => ({ tabCwd: { ...s.tabCwd, [paneId]: path } }))
+  },
 
-  setTabPrompt: (paneId, atPrompt) =>
+  setTabPrompt: (paneId, atPrompt) => {
+    const next = atPrompt ?? undefined
+    if ((get().tabPrompt[paneId] ?? undefined) === next) return
+    paneTerminal.setPrompt(paneId, next)
     set((s) => {
-      const next = { ...s.tabPrompt }
-      if (atPrompt === null) delete next[paneId]
-      else next[paneId] = atPrompt
-      return { tabPrompt: next }
-    }),
+      const tabPrompt = { ...s.tabPrompt }
+      if (atPrompt === null) delete tabPrompt[paneId]
+      else tabPrompt[paneId] = atPrompt
+      return { tabPrompt }
+    })
+  },
 
   splitPane: (tabId, dir, target) =>
     set((s) => {
@@ -1965,6 +1988,7 @@ export const useApp = create<AppState>((set, get) => ({
       delete tabSession[paneId]
       delete tabCwd[paneId]
       delete tabPrompt[paneId]
+      paneTerminal.clear(paneId)
       return {
         tabSession,
         tabCwd,
@@ -2043,6 +2067,7 @@ export const useApp = create<AppState>((set, get) => ({
         if (p.id === kept.id) continue
         delete tabSession[p.id]
         delete tabCwd[p.id]
+        paneTerminal.clear(p.id)
       }
       return {
         tabSession,

@@ -2557,6 +2557,28 @@ ipcMain.handle('fleet:hardware', (_e, cfg: unknown) =>
 ipcMain.handle('fleet:unit-detail', (_e, cfg: unknown, unit: unknown) =>
   hostFactsReader.unitDetail(onDemandTarget(cfg), typeof unit === 'string' ? unit : '')
 )
+// The full systemd unit inventory, for the services card's manage view. Asked
+// for on open and on refresh, never on the two-second poll: it is a pair of
+// systemctl calls and the poll is already a compound exec on the same channel.
+ipcMain.handle('fleet:systemd-list', (_e, cfg: unknown) =>
+  hostFactsReader.systemdList(onDemandTarget(cfg))
+)
+// One unit's properties and journal tail, read when a row is opened for
+// management. Name validated in the shared builder.
+ipcMain.handle('fleet:systemd-unit-detail', (_e, cfg: unknown, unit: unknown) =>
+  hostFactsReader.systemdUnitDetail(onDemandTarget(cfg), typeof unit === 'string' ? unit : '')
+)
+// A state change on one unit (start/stop/restart/reload/enable/disable).
+// Refused for the protected units and anything outside the action allow-list
+// in shared/serviceAction.ts, exactly as a job step or the MCP bridge is.
+ipcMain.handle('fleet:systemd-act', (_e, cfg: unknown, action: unknown, unit: unknown, opts?: { sudo?: boolean }) => {
+  if (typeof action !== 'string' || typeof unit !== 'string') {
+    return { ok: false, error: 'invalid systemd action request' }
+  }
+  return hostFactsReader.systemdAct(onDemandTarget(cfg), action as never, unit, {
+    sudo: opts?.sudo === true
+  })
+})
 
 /**
  * ping and traceroute, run from a chosen target.

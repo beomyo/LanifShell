@@ -22,6 +22,7 @@ import { t } from '../lib/i18n'
 // `dead` is read by classifyConnectionError, which matches English, and sits beside main's
 // own English messages; it stays English and the card shows the translated classification.
 import { englishT } from '../../../shared/i18n'
+import { fontFamilyToLoad, terminalFontStack } from '../lib/terminalFonts'
 
 // The xterm primitives live here rather than in TerminalView because the hook
 // is their only real consumer; TerminalView imports them back for the demo
@@ -178,6 +179,54 @@ export function appFontStack(): string {
   return getComputedStyle(document.documentElement).getPropertyValue('--font-mono').trim()
 }
 
+/**
+ * The CSS family stack for a stored `terminalFontFamily` value.
+ *
+ * One place decides how the id becomes a font-family string, so createTerm and
+ * the live-switch effect below cannot disagree about what "Cascadia Code"
+ * means. A chosen face keeps the app's mono stack and a CJK fallback behind it,
+ * because none of the bundled faces covers Chinese glyphs.
+ */
+export function fontStackFor(id: string | undefined): string {
+  return terminalFontStack(id, appFontStack())
+}
+
+/**
+ * Wait (bounded) until a bundled face has actually loaded, then measure.
+ *
+ * xterm measures its cell from the canvas font at open; a woff2 face that has
+ * not arrived yet measures as the fallback, and the grid keeps those wrong
+ * column widths until the user happens to resize the window. Browsers expose
+ * this through `document.fonts.load`; the timeout keeps a font that is missing
+ * or refused from holding the terminal back.
+ */
+export function whenFontReady(id: string | undefined, then: () => void): () => void {
+  // The app default is the first family in --font-mono (Geist Mono). It is a
+  // bundled woff2 too and loads asynchronously just like a chosen face.
+  const family =
+    fontFamilyToLoad(id) ?? (appFontStack().split(',')[0]?.trim() || null)
+  if (!family || typeof document === 'undefined' || !document.fonts) {
+    then()
+    return () => {}
+  }
+  let alive = true
+  let fired = false
+  const fire = (): void => {
+    if (!alive || fired) return
+    fired = true
+    then()
+  }
+  const timer = setTimeout(fire, 1500)
+  void document.fonts
+    .load(`16px ${family}`)
+    .then(fire)
+    .catch(fire)
+  return () => {
+    alive = false
+    clearTimeout(timer)
+  }
+}
+
 export function createTerm(
   host: HTMLDivElement,
   fontSize: number,
@@ -191,7 +240,7 @@ export function createTerm(
     // token unconditionally until issue #35: the Settings dropdown offering
     // four fonts wrote nowhere, so the only font the terminal could ever use
     // was whatever `--font-mono` resolved to.
-    fontFamily: fontFamily || appFontStack(),
+    fontFamily: fontStackFor(fontFamily),
     fontSize,
     lineHeight: 1.35,
     cursorBlink: cursorBlink !== false,
@@ -263,12 +312,39 @@ export function attachWebgl(term: Terminal): () => void {
     })
   return () => {
     disposed = true
+    if (!addon) return
+    // Capture the renderer canvas before the addon removes it; disposing the
+    // addon detaches its listeners and swaps the DOM renderer back in, but
+    // Chromium keeps the GL context alive until it is explicitly lost. Every
+    // tab switch used to leak one, and past the browser's context cap the
+    // oldest visible terminals silently lost hardware rendering.
+    // The addon creates its own canvas; the DOM renderer's link layer is a 2d
+    // canvas in the same screen element, and a canvas that already has a 2d
+    // context returns null for webgl2 — so the GL canvas is found by asking
+    // each one, not by taking the first.
+    let gl: WebGL2RenderingContext | null = null
+    for (const canvas of term.element?.querySelectorAll('canvas') ?? []) {
+      try {
+        const ctx = canvas.getContext('webgl2')
+        if (ctx) {
+          gl = ctx
+          break
+        }
+      } catch {
+        /* not this one */
+      }
+    }
     try {
-      addon?.dispose()
+      addon.dispose()
     } catch {
       /* already disposed with the terminal */
     }
     addon = null
+    try {
+      gl?.getExtension('WEBGL_lose_context')?.loseContext()
+    } catch {
+      /* context already gone */
+    }
   }
 }
 
@@ -445,6 +521,11 @@ export function useTerminalSession(
   /** Copy a confirmed image to the server and paste its path. */
   pasteImage: (png: Uint8Array) => Promise<void>
 } {
+  // The terminal hook must not subscribe to the pane-state maps: it only ever
+  // writes them. Reading the action functions directly (they are stable
+  // references) keeps a prompt mark in one pane from re-rendering every pane
+  // in the window. Each write goes to the persisted store (for restore and
+  // duplicate-tab) and to the per-pane channel the Files view subscribes to.
   const setTabSession = useApp((s) => s.setTabSession)
   const setTabCwd = useApp((s) => s.setTabCwd)
   const setTabPrompt = useApp((s) => s.setTabPrompt)
@@ -536,6 +617,18 @@ export function useTerminalSession(
     // Only the pane the user can see takes a GPU context at mount; the
     // [active] effect below attaches and releases it as tabs change.
     if (activeRef.current) webglRef.current = attachWebgl(term)
+    // A bundled face may not have loaded when xterm first measured its cells:
+    // it then keeps fallback column widths until a resize. Wait (bounded) for
+    // the face and refit once it is really there. Skipped if the pane's
+    // terminal has been replaced meanwhile.
+    const stopFontWait = whenFontReady(fontFamilyRef.current, () => {
+      if (termRef.current !== term || !fitRef.current) return
+      term.options.fontFamily = fontStackFor(fontFamilyRef.current)
+      const h = hostRef.current
+      if (h) safeFit(fit, h)
+      const id = sessionRef.current
+      if (id) transport.resize(id, term.cols, term.rows)
+    })
     const disposeUX = setupTerminalUX(
       term,
       hostRef.current,
@@ -558,7 +651,9 @@ export function useTerminalSession(
     // tabs with no extra wiring.
     const oscDisp = term.parser.registerOscHandler(7, (data) => {
       const p = parseOsc7(data)
-      if (p && tabId) setTabCwd(tabId, p)
+      if (p && tabId) {
+        setTabCwd(tabId, p)
+      }
       return true
     })
 
@@ -673,6 +768,7 @@ export function useTerminalSession(
     })
 
     return () => {
+      stopFontWait()
       disposeSize()
       disposeUX()
       oscDisp.dispose()
@@ -731,7 +827,9 @@ export function useTerminalSession(
     // A new session has said nothing yet: whatever the last one reported about
     // its prompt does not describe this one.
     publishedPrompt.current = null
-    if (tabId) setTabPrompt(tabId, null)
+    if (tabId) {
+      setTabPrompt(tabId, null)
+    }
 
     if (generation > 0) term.write(RESET_STALE_MODES + '\r\n')
     term.writeln(
@@ -758,7 +856,9 @@ export function useTerminalSession(
       } else if (s.phase === 'ready') {
         transport.onLifecycle?.('online')
         setOnline(true)
-        if (tabId) setTabSession(tabId, sessionId)
+        if (tabId) {
+          setTabSession(tabId, sessionId)
+        }
       } else {
         term.writeln(
           `\r\n\x1b[31m${t('hooks.terminalSession.connectionFailedWith', { error: s.message ?? 'unknown error' })}\x1b[0m`
@@ -830,14 +930,28 @@ export function useTerminalSession(
   // pty-resize the zoom effect above does -- setting the option alone leaves
   // the shell wrapping to the old column count. Applied to the live terminal
   // rather than recreating it, so the session and its scrollback survive.
+  // What the live terminal was last built/applied with, so the effect below
+  // does not re-set and re-fit the face the creation effect just used.
+  const appliedFontRef = useRef(fontFamily)
   useEffect(() => {
+    if (appliedFontRef.current === fontFamily) return
+    appliedFontRef.current = fontFamily
     const term = termRef.current
     const fit = fitRef.current
     const host = hostRef.current
     if (!term || !fit || !host) return
-    term.options.fontFamily = fontFamily || appFontStack()
+    term.options.fontFamily = fontStackFor(fontFamily)
     safeFit(fit, host)
     if (sessionRef.current) transport.resize(sessionRef.current, term.cols, term.rows)
+    // If the chosen bundled face was still loading, measure again when it lands.
+    return whenFontReady(fontFamily, () => {
+      if (termRef.current !== term) return
+      term.options.fontFamily = fontStackFor(fontFamily)
+      const h = hostRef.current
+      if (h) safeFit(fit, h)
+      const id = sessionRef.current
+      if (id) transport.resize(id, term.cols, term.rows)
+    })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fontFamily, hostRef])
 

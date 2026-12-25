@@ -412,8 +412,8 @@ function RealTerminal({
     const owner = Object.entries(s.panes).find(([, tp]) =>
       tp.panes.some((p) => p.id === tabId)
     )?.[0]
-    return !!s.tabs.find((t) => t.id === (owner ?? tabId))?.dormant
-  })
+    return s.tabs.find((t) => t.id === (owner ?? tabId))?.dormant
+  }) === true
   const wakeTab = useApp((s) => s.wakeTab)
 
   const [pendingImage, setPendingImage] = useState<ClipboardImage | null>(null)

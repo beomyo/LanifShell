@@ -186,6 +186,7 @@ import type { SysInfo } from '../shared/sysinfo'
 import type { LoginHistoryInfo, LoginHistorySuppression } from '../shared/loginHistory'
 import type { HardwareInfo } from '../shared/hardware'
 import type { UnitDetail } from '../shared/unitDetail'
+import type { SystemdUnitDetail, SystemdUnitList, SystemdUnitAction } from '../shared/systemdUnits'
 import type { RdpDesktopSize, RdpTicketResult } from '../shared/rdp'
 import type { TunnelConfig, TunnelResult, TunnelSshConfig, TunnelStatus } from '../shared/tunnel'
 import type { VaultIndexResult } from '../shared/vaultIndex'
@@ -1627,6 +1628,23 @@ const api = {
     /** One unit's restarts, start time, memory and journal tail. */
     unitDetail: (cfg: OnDemandTarget, unit: string): Promise<UnitDetail | { error: string }> =>
       ipcRenderer.invoke('fleet:unit-detail', cfg, unit),
+    /** Every systemd unit with its active state and whether it is enabled. */
+    systemdList: (cfg: OnDemandTarget): Promise<SystemdUnitList | { error: string }> =>
+      ipcRenderer.invoke('fleet:systemd-list', cfg),
+    /** One unit's properties and journal tail for the manage dialog. */
+    systemdUnitDetail: (
+      cfg: OnDemandTarget,
+      unit: string
+    ): Promise<SystemdUnitDetail | { error: string }> =>
+      ipcRenderer.invoke('fleet:systemd-unit-detail', cfg, unit),
+    /** Start/stop/restart/reload/enable/disable one unit. */
+    systemdAct: (
+      cfg: OnDemandTarget,
+      action: SystemdUnitAction,
+      unit: string,
+      opts?: { sudo?: boolean }
+    ): Promise<{ ok: boolean; error?: string; sudoRefused?: boolean; state?: string }> =>
+      ipcRenderer.invoke('fleet:systemd-act', cfg, action, unit, opts),
     /** One timer and the service it activates. Both, because a timer that fires
      *  into a failing service looks healthy from the timer alone. */
     timer: (

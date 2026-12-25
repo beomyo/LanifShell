@@ -1,4 +1,5 @@
 import type { HostMetrics } from './ssh'
+import { parseDarwinPower } from './power'
 
 /**
  * The metrics collector for macOS.
@@ -32,7 +33,8 @@ export const DARWIN_MARKERS = {
   inode: '__INODE__',
   boot: '__BOOT__',
   host: '__HOST__',
-  kernel: '__KERNEL__'
+  kernel: '__KERNEL__',
+  power: '__POWER__'
 } as const
 
 /**
@@ -77,7 +79,11 @@ export const DARWIN_METRICS_CMD = [
   `echo ${DARWIN_MARKERS.host}`,
   'hostname 2>/dev/null || true',
   `echo ${DARWIN_MARKERS.kernel}`,
-  'uname -sr 2>/dev/null || true'
+  'uname -sr 2>/dev/null || true',
+  // Battery / platform power from IOKit. One read, no privileges; desktop Macs
+  // have no battery and this section comes back empty, which is not an error.
+  `echo ${DARWIN_MARKERS.power}`,
+  'ioreg -rn AppleSmartBattery 2>/dev/null || true'
 ].join('\n')
 
 const section = (text: string, marker: string): string[] => {
@@ -380,6 +386,10 @@ export function parseDarwinMetrics(text: string, now: number = Date.now()): Host
     // has no failed services, which is a claim rather than an absence.
     services: null,
     listeners: null,
-    listenerSource: null
+    listenerSource: null,
+    power: (() => {
+      const p = parseDarwinPower(section(text, DARWIN_MARKERS.power).join('\n'))
+      return p.available ? p : null
+    })()
   }
 }

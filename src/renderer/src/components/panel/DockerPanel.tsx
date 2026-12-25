@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import {
   AlertTriangle,
   ChevronDown,
@@ -11,7 +11,7 @@ import {
   Square,
   TerminalSquare
 } from 'lucide-react'
-import { useActiveHost } from './ActiveHostMetrics'
+import { useActiveHostServer } from './ActiveHostMetrics'
 import { sshTargetFor } from '../../lib/ssh'
 import { LOCAL_ID, LOCAL_TARGET } from '../../../../shared/execTarget'
 import { DOCKER_FAILURE_HELP, type DockerContainer, type DockerProbe } from '../../../../shared/docker'
@@ -38,7 +38,7 @@ const live = (c: DockerContainer): boolean => c.state === 'running' || c.state =
  * between "I just started something" and "stop typing over me". Logs are only
  * fetched when a row is opened, and only once per open.
  */
-export function DockerPanel({
+function DockerPanelImpl({
   visible = true,
   embedded = false
 }: {
@@ -47,7 +47,7 @@ export function DockerPanel({
   embedded?: boolean
 }): React.JSX.Element {
   const t = useT()
-  const { server } = useActiveHost()
+  const server = useActiveHostServer()
   const [probe, setProbe] = useState<DockerProbe | null>(null)
   const [loading, setLoading] = useState(false)
   const [busy, setBusy] = useState<string | null>(null)
@@ -239,3 +239,7 @@ export function DockerPanel({
     </div>
   )
 }
+
+/** Props are stable while the parent re-renders on the live sample: memo keeps
+ *  this card from reconciling its container list every two seconds. */
+export const DockerPanel = memo(DockerPanelImpl)

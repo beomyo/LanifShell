@@ -8,6 +8,7 @@ import {
   clampMonitorRefresh
 } from '../../../../shared/monitorRefresh'
 import type { MessageKey } from '../../../../shared/i18n'
+import { TERMINAL_FONTS } from '../../lib/terminalFonts'
 
 // Two themes only: the classic dark and light palettes.
 const THEMES: { id: ThemeMode; key: MessageKey }[] = [
@@ -121,12 +122,28 @@ export function SettingsModal(): React.JSX.Element | null {
             />
           </Row>
           <Row label={t('settingsPage.terminal.fontFamily.title')} hint={t('settingsPage.terminal.fontFamily.desc')}>
-            <input
+            <select
               className="input"
-              value={settings.terminalFontFamily}
-              placeholder={t('settingsPage.terminal.fontFamily.appDefault')}
+              value={settings.terminalFontFamily || ''}
               onChange={(e) => setSettings({ terminalFontFamily: e.target.value })}
-            />
+            >
+              <option value="">{t('settingsPage.terminal.fontFamily.appDefault')}</option>
+              {TERMINAL_FONTS.map((f) => (
+                <option key={f.id} value={f.id}>
+                  {f.label}
+                  {f.bundled
+                    ? ''
+                    : ` · ${t('settingsPage.terminal.fontFamily.systemFont')}`}
+                </option>
+              ))}
+              {/* A family saved before the picker became a list is still in
+                  use, so it stays selectable rather than being silently
+                  replaced by the default the next time this opens. */}
+              {settings.terminalFontFamily &&
+                !TERMINAL_FONTS.some((f) => f.id === settings.terminalFontFamily) && (
+                  <option value={settings.terminalFontFamily}>{settings.terminalFontFamily}</option>
+                )}
+            </select>
           </Row>
           <Row label={t('settingsPage.terminal.cursorBlink.title')} hint={t('settingsPage.terminal.cursorBlink.desc')}>
             <Switch

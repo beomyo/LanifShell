@@ -1,4 +1,5 @@
 import type { HostMetrics } from './ssh'
+import { parseWindowsPower, type WindowsBatteryInput } from './power'
 
 /**
  * The metrics collector for Windows.
@@ -51,7 +52,29 @@ export const WINDOWS_PS_SCRIPT = [
   '$net = Get-CimInstance Win32_PerfRawData_Tcpip_NetworkInterface | Where-Object { $_.Name -notmatch \'Loopback|isatap|Teredo|Pseudo\' }',
   '$rx = ($net | Measure-Object -Property BytesReceivedPersec -Sum).Sum',
   '$tx = ($net | Measure-Object -Property BytesSentPersec -Sum).Sum',
+  // Battery rail and NVIDIA draw. BatteryStatus is the only unprivileged
+  // source for laptop power on Windows: DischargeRate is mW (0 when not
+  // discharging), ChargeRate is mW. Wrapped in try/catch because desktops can
+  // answer with an error object that would break the whole JSON.
+  '$battery = $null',
+  '$gpuPower = $null',
+  'try {',
+  "  $b = @(Get-CimInstance -Namespace 'root\\wmi' -ClassName BatteryStatus -ErrorAction SilentlyContinue)",
+  '  if ($b.Count -gt 0) {',
+  '    $p = @(Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue) | Select-Object -First 1',
+  '    $battery = [pscustomobject]@{ name = $p.Name; pct = $p.EstimatedChargeRemaining; discharging = [bool]$b[0].Discharging; charging = [bool]$b[0].Charging; dischargeRateMw = $b[0].DischargeRate; chargeRateMw = $b[0].ChargeRate }',
+  '  }',
+  '} catch { $battery = $null }',
+  // The GPU power query is a second process on the same connection; it only
+  // runs when nvidia-smi exists (desktop GPUs with the NVIDIA driver).
+  'try {',
+  '  if (Get-Command nvidia-smi.exe -ErrorAction SilentlyContinue) {',
+  '    $gpuPower = (nvidia-smi.exe --query-gpu=index,name,power.draw,power.limit --format=csv,noheader,nounits 2>$null) -join "`n"',
+  '  }',
+  '} catch { $gpuPower = $null }',
   '[pscustomobject]@{',
+  '  battery = $battery',
+  '  gpuPower = $gpuPower',
   '  cpu = $cpu',
   '  memTotalKb = $os.TotalVisibleMemorySize',
   '  memFreeKb = $os.FreePhysicalMemory',
@@ -93,6 +116,15 @@ interface WindowsRaw {
   hostname?: string | null
   kernel?: string | null
   cores?: number | null
+  battery?: {
+    name?: string | null
+    pct?: number | null
+    discharging?: boolean | null
+    charging?: boolean | null
+    dischargeRateMw?: number | null
+    chargeRateMw?: number | null
+  } | null
+  gpuPower?: string | null
 }
 
 const finite = (v: unknown): number | null =>
@@ -178,6 +210,10 @@ export function parseWindowsMetrics(text: string, now: number = Date.now()): Hos
     // means something specific. An empty list would read as "nothing failed".
     services: null,
     listeners: null,
-    listenerSource: null
+    listenerSource: null,
+    power: (() => {
+      const p = parseWindowsPower(r?.battery as WindowsBatteryInput | null | undefined, r?.gpuPower ?? null)
+      return p.available ? p : null
+    })()
   }
 }

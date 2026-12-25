@@ -23,6 +23,37 @@
   font-style: normal;
   font-display: swap;
 }
+/* Offerable terminal faces, bundled so the picker is not a list of names that
+   are absent on most machines. All four are OFL-licensed variable woff2 builds;
+   their licences travel beside them in assets/fonts/OFL-*.txt. */
+@font-face {
+  font-family: 'JetBrains Mono';
+  src: url('../assets/fonts/JetBrainsMono-Variable.woff2') format('woff2');
+  font-weight: 100 800;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Fira Code';
+  src: url('../assets/fonts/FiraCode-Variable.woff2') format('woff2');
+  font-weight: 300 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Cascadia Code';
+  src: url('../assets/fonts/CascadiaCode-Variable.woff2') format('woff2');
+  font-weight: 200 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Source Code Pro';
+  src: url('../assets/fonts/SourceCodePro-Variable.woff2') format('woff2');
+  font-weight: 200 900;
+  font-style: normal;
+  font-display: swap;
+}
 
 :root,
 :root[data-theme='dark'] {

@@ -1,6 +1,7 @@
 import type { Client } from 'ssh2'
 import { acquire, release, type PooledConnection } from './ssh'
 import { parseMounts } from '../../shared/mounts'
+import { linuxPowerCommands, parsePowerSection, type PowerSnap } from '../../shared/power'
 import type { HostMetrics, MetricsResult, PortListener, ServiceUnit, SshConnectConfig } from '../../shared/ssh'
 
 interface Conn {
@@ -153,7 +154,11 @@ const script = (withSleep: boolean): string => [
   // ss is preferred: it is present on anything modern, and netstat is
   // deprecated and absent by default on many distributions now.
   "if command -v ss >/dev/null 2>&1; then echo 'src:ss'; ss -lntupH 2>/dev/null | head -" + String(MAX_LISTENERS) +
-    "; elif command -v netstat >/dev/null 2>&1; then echo 'src:netstat'; netstat -lntup 2>/dev/null | head -" + String(MAX_LISTENERS) + '; fi'
+    "; elif command -v netstat >/dev/null 2>&1; then echo 'src:netstat'; netstat -lntup 2>/dev/null | head -" + String(MAX_LISTENERS) + '; fi',
+  // Per-hardware power draw (RAPL, hwmon, battery, NVIDIA). Each source is
+  // optional and none needs root; a host with none prints the marker alone,
+  // which parses as "no power sources" rather than zero watts.
+  ...linuxPowerCommands()
 ].join('; ')
 
 // A busy host can run hundreds of units and listen on as many sockets. These
@@ -298,6 +303,12 @@ export interface CpuSnap {
    * headline percentage.
    */
   parts?: number[]
+  /**
+   * Cumulative energy counters at the time of this snapshot (Linux RAPL),
+   * kept beside the CPU counters so the next poll can diff them into watts.
+   * Absent on hosts with no power source and on older snapshots.
+   */
+  powerSnap?: PowerSnap
 }
 
 /**
@@ -754,6 +765,11 @@ function parse(
   const systemdState =
     section(text, 'SYSSTATE')[0]?.trim().replace(/[^a-z-]/g, '').slice(0, 32) || null
   const { listeners, source: listenerSource } = parseListeners(section(text, 'PORTS'))
+  const { metrics: powerMetrics, snap: powerSnap } = parsePowerSection(
+    section(text, 'POWER').join('\n'),
+    prev?.powerSnap ?? null,
+    now
+  )
 
   const data: HostMetrics = {
     cpu,
@@ -817,9 +833,10 @@ function parse(
     services: svcLines.length > 0 ? parseServices(svcLines) : hasSystemd || systemdState ? [] : null,
     systemdState,
     listeners: listenerSource ? listeners : null,
-    listenerSource
+    listenerSource,
+    power: powerMetrics.available ? powerMetrics : null
   }
-  return { data, snap: latest }
+  return { data, snap: latest ? { ...latest, powerSnap: powerSnap ?? prev?.powerSnap } : null }
 }
 
 /** The parser, for tests. Read-only: it takes the text of one sample and

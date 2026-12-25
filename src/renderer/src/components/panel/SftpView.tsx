@@ -45,6 +45,7 @@ import type { SftpEntry, SftpProgress, SftpResult, SftpUploadSummary, SshAuth } 
 import { bridgeOn } from '../../lib/bridge'
 import { EmptyState } from '../common/EmptyState'
 import { useDiskAnalysis, type DiskRow } from '../../hooks/useDiskAnalysis'
+import { usePaneCwd, usePanePrompt, usePaneSession } from '../../lib/terminalViewState'
 import { t as tr, useT } from '../../lib/i18n'
 import type { MessageKey } from '../../../../shared/i18n'
 
@@ -566,7 +567,14 @@ function RealSftp({
         return prev
       return { ...prev, visible }
     })
-    if (!analyzing && sort && ANALYSIS_COLUMNS.has(sort.key)) setSort(null)
+    if (analyzing) {
+      // Clicking Analyse is a request to see what is big: the listing reorders
+      // by measured size, largest first, as the numbers arrive. A user can
+      // still click another heading afterwards.
+      setSort({ key: 'share', dir: 'desc' })
+    } else if (sort && ANALYSIS_COLUMNS.has(sort.key)) {
+      setSort(null)
+    }
     // `sort` is read to clear it, not to rebuild the columns on every sort.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [analyzing])
@@ -877,8 +885,12 @@ function RealSftp({
     if (local) return pane.target.kind === 'local' ? pane.id : undefined
     return pane.target.kind === 'ssh' && pane.target.serverId === server?.id ? pane.id : undefined
   })
-  const session = useApp((s) => (paneId ? s.tabSession[paneId] : undefined))
-  const reportedCwd = useApp((s) => (paneId ? s.tabCwd[paneId] : undefined))
+  // The active pane's live terminal state, read per pane: written by the
+  // terminal's output parser several times per command, so subscribing to the
+  // whole app store for it re-rendered this entire view (and its table) on
+  // every prompt. See lib/terminalViewState.ts.
+  const session = usePaneSession(paneId)
+  const reportedCwd = usePaneCwd(paneId)
   // The active pane's target, so a local pane's `cd` is typed in ITS dialect
   // (cmd and PowerShell quote differently) and down the right channel.
   const paneTarget = useApp((s) => {
@@ -889,7 +901,7 @@ function RealSftp({
   // True only when the shell is sitting at an EMPTY prompt — see tabPrompt.
   // `undefined` means it has not said anything yet, which is why the button
   // must not assume either way.
-  const atPrompt = useApp((s) => (paneId ? s.tabPrompt[paneId] : undefined))
+  const atPrompt = usePanePrompt(paneId)
   const setTabPrompt = useApp((s) => s.setTabPrompt)
   // A local shell only reports its directory when the shell-integration snippet
   // was injected at spawn, and that is a setting which ships OFF. Without it
@@ -2083,8 +2095,24 @@ function RealSftp({
   // folders among themselves and the files among themselves. Unmeasured rows
   // keep their place at the end rather than being interleaved with numbers
   // that are still arriving — the list stops reshuffling under the cursor.
+  // Under the disk analysis the default order is by measured size, largest
+  // first, with every row — folder or file — in one list, because the question
+  // the analysis answers is "what is taking the space". Unmeasured folders
+  // stay at the end while their numbers are still arriving, so rows do not
+  // reshuffle under the cursor; the folders-above-files rule of the plain
+  // browser is kept for every other sort key.
+  const byDiskSize = (a: Row, b: Row): number => {
+    const av = diskSize(a)
+    const bv = diskSize(b)
+    if (av === null && bv === null) return a.name.localeCompare(b.name)
+    if (av === null) return 1
+    if (bv === null) return -1
+    const diff = av - bv
+    return (sort?.dir === 'asc' ? diff : -diff) || a.name.localeCompare(b.name)
+  }
   const ordered: Row[] = sort
     ? [...visible].sort((a, b) => {
+        if (analyzing && (sort.key === 'share' || sort.key === 'size')) return byDiskSize(a, b)
         if (a.dir !== b.dir) return a.dir ? -1 : 1
         return compareRow(a, b, sort.key) * (sort.dir === 'asc' ? 1 : -1)
       })

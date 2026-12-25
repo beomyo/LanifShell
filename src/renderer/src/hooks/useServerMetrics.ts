@@ -3,6 +3,7 @@ import { LOCAL_ID, LOCAL_TARGET } from '../../../shared/execTarget'
 import type { Server } from '../types'
 import { sshHopsFor } from '../lib/ssh'
 import { checkResourceAlerts } from '../store/alerts'
+import { powerTotal } from '../../../shared/power'
 import { useFleet } from '../store/fleet'
 import type {HostMetrics, SshAuth} from '../../../shared/ssh'
 
@@ -25,6 +26,10 @@ export interface LiveMetrics {
    * Empty until the first sample that carried per-core readings.
    */
   coreHistory: number[][]
+  /** System power draw history in watts (40 points), from powerTotal when the
+   *  host reports any power source. Nulls while a cumulative counter has only
+   *  one reading. */
+  powerHistory: (number | null)[]
   /** Block I/O rates, derived from the same two samples as rx/tx. */
   diskRead: number
   diskWrite: number
@@ -102,6 +107,7 @@ function initial(server: Server): LiveMetrics {
     rxHistory: Array(LEN).fill(0),
     txHistory: Array(LEN).fill(0),
     coreHistory: [],
+    powerHistory: Array(LEN).fill(null),
     diskRead: 0,
     diskWrite: 0,
     iops: 0,
@@ -299,6 +305,7 @@ export function useServerMetrics(
             d.cpuCores && d.cpuCores.length > 0
               ? d.cpuCores.map((v, i) => push(s.coreHistory[i] ?? Array(LEN).fill(0), v))
               : s.coreHistory
+          const powerWatts = d.power ? powerTotal(d.power.readings) : null
           ref.current = {
             cpu,
             ram,
@@ -311,6 +318,7 @@ export function useServerMetrics(
             rxHistory: push(s.rxHistory, rx),
             txHistory: push(s.txHistory, tx),
             coreHistory,
+            powerHistory: [...s.powerHistory.slice(1), powerWatts],
             diskRead,
             diskWrite,
             iops,

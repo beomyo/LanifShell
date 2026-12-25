@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, memo, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
   ArrowDown,
@@ -12,7 +12,7 @@ import {
   Skull,
   X
 } from 'lucide-react'
-import { useActiveHost } from './ActiveHostMetrics'
+import { useActiveHostServer } from './ActiveHostMetrics'
 import { useT } from '../../lib/i18n'
 import { bytes as formatBytes, clsx, rate } from '../../lib/format'
 import { sshTargetFor } from '../../lib/ssh'
@@ -245,7 +245,7 @@ function NetRateCell({
  * the same list can be read by CPU, memory, age or owner without retyping the
  * filter.
  */
-export function ProcessPanel({
+function ProcessPanelImpl({
   visible = true,
   embedded = false
 }: {
@@ -255,7 +255,7 @@ export function ProcessPanel({
   embedded?: boolean
 }): React.JSX.Element {
   const t = useT()
-  const server = useActiveHost().server
+  const server = useActiveHostServer()
 
   const [data, setData] = useState<RemoteProcessesInfo | null>(null)
   /**
@@ -870,3 +870,7 @@ export function ProcessPanel({
     </div>
   )
 }
+
+/** Memoised against the parent's live-sample re-renders; the table only
+ *  redraws when its own poll lands or a control is used. */
+export const ProcessPanel = memo(ProcessPanelImpl)

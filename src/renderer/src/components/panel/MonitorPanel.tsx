@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Activity,
   AlertTriangle,
-  ChevronRight,
   Cpu,
   HardDrive,
   Loader2,
@@ -10,19 +9,21 @@ import {
   Network,
   RefreshCw,
   Search,
-  Server as ServerIcon,
   X
 } from 'lucide-react'
 import { Sparkline } from '../common/Sparkline'
 import { DockerPanel } from './DockerPanel'
 import { LoginHistoryPanel } from './LoginHistoryPanel'
 import { ProcessPanel } from './ProcessPanel'
-import { useActiveHost } from './ActiveHostMetrics'
+import { SystemdPanel } from './SystemdPanel'
+import { PowerTile } from './PowerTile'
+import { useActiveMonitorHost } from './ActiveHostMetrics'
 import { useCapacityReport } from '../../hooks/useCapacityReport'
 import { useFleet } from '../../store/fleet'
 import { useApp } from '../../store/app'
 import { sshTargetFor } from '../../lib/ssh'
 import { bytes, clsx, rate } from '../../lib/format'
+import { hasPower } from '../../lib/power'
 import { useT } from '../../lib/i18n'
 import { forecastShort, forecastSentence } from '../../lib/capacity'
 import { clampMonitorRefresh } from '../../../../shared/monitorRefresh'
@@ -36,7 +37,6 @@ import {
 } from '../../../../shared/listeningPorts'
 import { LOCAL_ID, LOCAL_TARGET } from '../../../../shared/execTarget'
 import type { SysInfo } from '../../../../shared/sysinfo'
-import type { UnitDetail } from '../../../../shared/unitDetail'
 import type { Server } from '../../types'
 
 const execTargetFor = (server: Server): ReturnType<typeof sshTargetFor> =>
@@ -46,35 +46,6 @@ const execTargetFor = (server: Server): ReturnType<typeof sshTargetFor> =>
 
 type PortSort = 'port' | 'process' | 'address'
 type MountSort = 'usage' | 'mount'
-type ServiceFilter = 'all' | 'failed' | 'running'
-
-/**
- * What a systemd unit is doing, in the one word a row has room for.
- *
- * `systemctl list-units` prints ACTIVE and SUB as separate columns — `active`
- * + `running` is a healthy service, `failed` + `failed` is a broken one,
- * `activating` + `start` is coming up. The panel used to colour the row from
- * SUB alone, which left an `exited` oneshot and a `running` daemon looking
- * identical, and it tested ACTIVE against the word `running`, which systemd
- * never prints there. Both are fixed here, in one function, so the list, the
- * filter counts and the summary cannot disagree.
- */
-type ServiceTone = 'ok' | 'warn' | 'danger' | 'muted'
-
-function serviceStatus(s: { active: string; sub: string }): {
-  key: 'failed' | 'starting' | 'running' | 'exited' | 'other'
-  tone: ServiceTone
-  raw: string
-} {
-  if (s.active === 'failed' || s.sub === 'failed') return { key: 'failed', tone: 'danger', raw: s.sub }
-  if (s.active === 'activating' || s.sub === 'start' || s.sub === 'auto-restart') {
-    return { key: 'starting', tone: 'warn', raw: s.sub }
-  }
-  if (s.active === 'active' && s.sub === 'running') return { key: 'running', tone: 'ok', raw: s.sub }
-  if (s.sub === 'exited') return { key: 'exited', tone: 'muted', raw: s.sub }
-  return { key: 'other', tone: 'muted', raw: s.sub || s.active }
-}
-
 function tone(pct: number): string {
   if (pct >= 90) return 'var(--danger)'
   if (pct >= 75) return 'var(--warn)'
@@ -118,7 +89,7 @@ const portKey = (p: ListeningPort): string => `${p.proto}|${p.address}|${p.port}
  */
 export function MonitorPanel({ visible = true }: { visible?: boolean }): React.JSX.Element {
   const t = useT()
-  const { server, metrics: m } = useActiveHost()
+  const { server, metrics: m } = useActiveMonitorHost()
   const [nonce, setNonce] = useState(0)
 
   const [sys, setSys] = useState<SysInfo | { error: string } | null>(null)
@@ -128,11 +99,6 @@ export function MonitorPanel({ visible = true }: { visible?: boolean }): React.J
   const [portFilter, setPortFilter] = useState('')
   const [portSort, setPortSort] = useState<PortSort>('port')
   const [mountSort, setMountSort] = useState<MountSort>('usage')
-  const [svcFilter, setSvcFilter] = useState<ServiceFilter>('all')
-  const [svcQuery, setSvcQuery] = useState('')
-  const [openUnit, setOpenUnit] = useState<string | null>(null)
-  const [unitDetail, setUnitDetail] = useState<UnitDetail | { error: string } | null>(null)
-  const [unitLoading, setUnitLoading] = useState(false)
 
   const refreshMs = useApp((s) => clampMonitorRefresh(s.settings.monitorRefreshMs))
   const refreshSeconds = refreshMs / 1000
@@ -170,26 +136,6 @@ export function MonitorPanel({ visible = true }: { visible?: boolean }): React.J
       live = false
     }
   }, [server, real, nonce, visible])
-
-  useEffect(() => {
-    if (!openUnit || !server || !real || !visible) return
-    let live = true
-    setUnitLoading(true)
-    setUnitDetail(null)
-    void window.lanifshell?.fleet
-      ?.unitDetail?.(execTargetFor(server), openUnit)
-      .then((r) => live && setUnitDetail(r))
-      .catch((e: unknown) => live && setUnitDetail({ error: e instanceof Error ? e.message : String(e) }))
-      .finally(() => live && setUnitLoading(false))
-    return () => {
-      live = false
-    }
-  }, [openUnit, server, real, visible])
-
-  useEffect(() => {
-    setOpenUnit(null)
-    setUnitDetail(null)
-  }, [server?.id, server?.rev])
 
   const facts = useFleet((st) => (server ? st.facts[server.id]?.facts ?? null : null))
   const distro =
@@ -238,37 +184,6 @@ export function MonitorPanel({ visible = true }: { visible?: boolean }): React.J
     }
     return new Set([...current].filter((k) => !base.keys.has(k)))
   }, [ports, server])
-
-  const services = host?.services ?? null
-  const failedServices = useMemo(
-    () => (services ?? []).filter((s) => serviceStatus(s).key === 'failed'),
-    [services]
-  )
-  const runningServices = useMemo(
-    () => (services ?? []).filter((s) => serviceStatus(s).key === 'running'),
-    [services]
-  )
-  // Failed units first, then alphabetical. A degraded host's answer is at the
-  // top without scrolling, and the ordering is stable across refreshes so a
-  // row does not jump under the cursor every two seconds.
-  const orderedServices = useMemo(
-    () =>
-      [...(services ?? [])].sort((a, b) => {
-        const af = serviceStatus(a).key === 'failed' ? 0 : 1
-        const bf = serviceStatus(b).key === 'failed' ? 0 : 1
-        return af - bf || a.name.localeCompare(b.name)
-      }),
-    [services]
-  )
-  const shownServices = useMemo(() => {
-    const q = svcQuery.trim().toLowerCase()
-    return orderedServices.filter((s) => {
-      const key = serviceStatus(s).key
-      if (svcFilter === 'failed' && key !== 'failed') return false
-      if (svcFilter === 'running' && key !== 'running') return false
-      return !q || s.name.toLowerCase().includes(q) || s.description.toLowerCase().includes(q)
-    })
-  }, [orderedServices, svcFilter, svcQuery])
 
   if (!server) {
     return (
@@ -582,6 +497,9 @@ export function MonitorPanel({ visible = true }: { visible?: boolean }): React.J
                 <Sparkline data={m?.txHistory ?? []} color="var(--warn)" height={24} />
               </div>
             </div>
+            {hasPower(host?.power) && (
+              <PowerTile power={host.power} history={m?.powerHistory ?? []} />
+            )}
           </div>
 
           {/**
@@ -746,125 +664,16 @@ export function MonitorPanel({ visible = true }: { visible?: boolean }): React.J
           </section>
         )}
 
-        {host !== null && (
-          <section className="rp-card mon-services">
-            <h4>
-              <ServerIcon size={13} /> {t('panel.monitor.services')}
-              <span className="spacer" />
-              {host.systemdState && (
-                <span
-                  className={clsx(
-                    'chip',
-                    host.systemdState === 'degraded' && 'danger',
-                    host.systemdState === 'running' && 'ok',
-                    host.systemdState === 'starting' && 'warn'
-                  )}
-                  title={t('panel.monitor.systemd.stateHint')}
-                >
-                  {host.systemdState}
-                </span>
-              )}
-              {services !== null && services.length > 0 && (
-                <span className={clsx('chip', failedServices.length > 0 && 'danger')}>
-                  {t('panel.monitor.servicesSummary', {
-                    failed: failedServices.length,
-                    running: runningServices.length
-                  })}
-                </span>
-              )}
-            </h4>
-            {services === null ? (
-              <span className="faint rp-small">{t('panel.monitor.servicesUnavailable')}</span>
-            ) : services.length === 0 ? (
-              <span className="faint rp-small">{t('panel.monitor.servicesNone')}</span>
-            ) : (
-              <>
-                <div className="mon-port-tools">
-                  <Search size={12} className="faint" />
-                  <input
-                    className="input mon-port-filter"
-                    value={svcQuery}
-                    onChange={(e) => setSvcQuery(e.target.value)}
-                    placeholder={t('panel.monitor.systemd.search')}
-                  />
-                  {svcQuery && (
-                    <button className="icon-btn xs" onClick={() => setSvcQuery('')} title={t('common.clear')}>
-                      <X size={12} />
-                    </button>
-                  )}
-                  <span className="spacer" />
-                  <span className="segment">
-                    {(['all', 'failed', 'running'] as const).map((f) => (
-                      <button
-                        key={f}
-                        className={clsx('seg-btn', svcFilter === f && 'active')}
-                        onClick={() => setSvcFilter(f)}
-                      >
-                        {f === 'all'
-                          ? t('panel.monitor.systemd.filterAll')
-                          : f === 'failed'
-                            ? t('panel.monitor.systemd.filterFailed')
-                            : t('panel.monitor.systemd.filterRunning')}{' '}
-                        <span className="count">
-                          {f === 'all'
-                            ? services.length
-                            : f === 'failed'
-                              ? failedServices.length
-                              : runningServices.length}
-                        </span>
-                      </button>
-                    ))}
-                  </span>
-                </div>
-                <div className="mon-svc-list mon-scroll">
-                  {shownServices.map((s) => {
-                    const status = serviceStatus(s)
-                    const label =
-                      status.key === 'failed'
-                        ? t('panel.monitor.systemd.failed')
-                        : status.key === 'starting'
-                          ? t('panel.monitor.systemd.starting')
-                          : status.key === 'running'
-                            ? t('panel.monitor.systemd.running')
-                            : status.key === 'exited'
-                              ? t('panel.monitor.systemd.exited')
-                              : status.raw
-                    const open = openUnit === s.name
-                    return (
-                      <div key={s.name}>
-                        <button
-                          className={clsx('mon-svc', `tone-${status.tone}`, open && 'open')}
-                          title={`${s.name} · ${s.active}/${s.sub}${s.description ? ` — ${s.description}` : ''}`}
-                          onClick={() => setOpenUnit(open ? null : `${s.name}.service`)}
-                        >
-                          <span className={clsx('mon-dot', status.tone)} />
-                          <span className="mon-svc-text">
-                            <span className="mono ellipsis">{s.name}</span>
-                            {s.description && (
-                              <span className="faint ellipsis mon-sub">{s.description}</span>
-                            )}
-                          </span>
-                          <span className={clsx('chip', status.tone !== 'muted' && status.tone)}>
-                            {label}
-                          </span>
-                          <ChevronRight size={11} className={clsx('mon-svc-chevron', open && 'open')} />
-                        </button>
-                        {open && (
-                          <UnitDetailView
-                            loading={unitLoading}
-                            detail={unitDetail}
-                          />
-                        )}
-                      </div>
-                    )
-                  })}
-                  {shownServices.length === 0 && (
-                    <span className="faint rp-small">{t('panel.monitor.systemd.noMatch')}</span>
-                  )}
-                </div>
-              </>
-            )}
-          </section>
+        {real && server && (
+          <SystemdPanel
+            server={server}
+            visible={visible}
+            nonce={nonce}
+            fallback={{
+              services: m?.host?.services ?? null,
+              systemdState: m?.host?.systemdState
+            }}
+          />
         )}
 
         <section className="rp-card mon-network">
@@ -1085,42 +894,6 @@ export function MonitorPanel({ visible = true }: { visible?: boolean }): React.J
         </section>
         </div>
       </div>
-    </div>
-  )
-}
-
-function UnitDetailView({
-  loading,
-  detail
-}: {
-  loading: boolean
-  detail: UnitDetail | { error: string } | null
-}): React.JSX.Element {
-  const t = useT()
-  if (loading) {
-    return (
-      <div className="mon-unit-detail">
-        <Loader2 size={12} className="spin" /> {t('panel.monitor.reading')}
-      </div>
-    )
-  }
-  if (!detail) return <div className="mon-unit-detail" />
-  if ('error' in detail) {
-    return <div className="mon-unit-detail faint">{t('panel.monitor.readFailed', { error: detail.error })}</div>
-  }
-  const facts = [
-    detail.restarts !== null ? t('panel.monitor.unit.restarts', { count: detail.restarts }) : '',
-    detail.since ? t('panel.monitor.unit.since', { when: detail.since }) : '',
-    detail.memoryBytes !== null ? t('panel.monitor.unit.memory', { size: bytes(detail.memoryBytes) }) : ''
-  ].filter(Boolean)
-  return (
-    <div className="mon-unit-detail">
-      {facts.length > 0 && <span className="mon-sub mono">{facts.join(' · ')}</span>}
-      {detail.journal.length > 0 ? (
-        <pre className="mon-unit-journal mono">{detail.journal.join('\n')}</pre>
-      ) : (
-        <span className="faint rp-small">{t('panel.monitor.unit.noJournal')}</span>
-      )}
     </div>
   )
 }

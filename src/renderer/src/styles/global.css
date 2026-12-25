@@ -8161,3 +8161,201 @@ body:has(.palette-scrim) .toasts:not(.in-slot) {
   min-height: 0;
   background: var(--bg-panel);
 }
+
+/* ===================== Systemd services management ===================== */
+.mon-svc-item {
+  display: flex;
+  flex-direction: column;
+}
+.mon-svc-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.mon-svc-row > .mon-svc {
+  flex: 1;
+  min-width: 0;
+}
+/* Row actions stay visible: hiding them behind hover made the one thing a row
+   is for discoverable only by accident. */
+.mon-svc-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+.mon-svc-row-actions .btn {
+  height: 24px;
+  padding: 0 7px;
+  font-size: var(--fs-xs);
+}
+.mon-svc-row-actions .btn.danger:not(:hover) {
+  color: var(--text-muted);
+}
+.mon-svc-busy {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+.mon-svc-enabled {
+  flex: none;
+  font-size: 10px;
+}
+.mon-svc-summary {
+  margin: 2px 0 4px;
+}
+.mon-svc-error {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 6px;
+  padding: 4px 6px;
+  border-radius: var(--r-sm);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.mon-svc-error > span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Confirm dialog copy: the sentence first, the exact command second. */
+.systemd-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.systemd-confirm p {
+  margin: 0;
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+}
+.systemd-confirm-cmd {
+  display: block;
+  padding: 6px 8px;
+  border-radius: var(--r-sm);
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  font-size: var(--fs-xs);
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.systemd-manage {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+.systemd-status-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.systemd-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.systemd-section > h5 {
+  margin: 0;
+  font-size: var(--fs-xs);
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+.systemd-btn-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.systemd-btn-row .btn:disabled {
+  opacity: 0.45;
+}
+.systemd-manage-meta {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 4px 18px;
+}
+.systemd-manage-row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+  font-size: var(--fs-sm);
+}
+.systemd-manage-row > .faint {
+  flex: none;
+  min-width: 110px;
+}
+.systemd-manage-row > .mono {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.systemd-journal {
+  max-height: 220px;
+}
+.systemd-btn-disabled {
+  display: inline-flex;
+  cursor: not-allowed;
+}
+.systemd-btn-disabled .btn {
+  pointer-events: none;
+}
+
+/* ===================== Power KPI tile (live overview) ===================== */
+.mon-kpi-power {
+  min-width: 0;
+}
+.mon-kpi-power .mon-kpi-head > b {
+  font-variant-numeric: tabular-nums;
+}
+.mon-kpi-power-list {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 1px;
+  min-height: 0;
+  margin-top: 2px;
+  padding-top: 4px;
+  overflow-y: auto;
+  scrollbar-width: none;
+  border-top: 1px solid var(--border-subtle);
+  font-size: var(--fs-xs);
+  color: var(--text-muted);
+}
+.mon-kpi-power-list::-webkit-scrollbar {
+  display: none;
+}
+.mon-kpi-power-row {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  white-space: nowrap;
+}
+.mon-kpi-power-name {
+  flex: 1;
+  min-width: 0;
+}
+.mon-kpi-power-limit {
+  flex: none;
+  font-size: 10px;
+}
+.mon-kpi-power-watts {
+  flex: none;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.mon-kpi-power-note {
+  padding: 2px 0;
+}

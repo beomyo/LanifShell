@@ -43,6 +43,17 @@ import {
   type UnitDetail
 } from '../../shared/unitDetail'
 import {
+  buildSystemdActionCommand,
+  buildSystemdListCommand,
+  buildSystemdUnitDetailCommand,
+  parseSystemdList,
+  parseSystemdUnitDetail,
+  type SystemdUnitAction,
+  type SystemdUnitDetail,
+  type SystemdUnitList
+} from '../../shared/systemdUnits'
+import { checkServiceStep } from '../../shared/serviceAction'
+import {
   buildSecurityListCommand,
   parseSecurityListOutput,
   type SecurityListProbe,
@@ -497,6 +508,92 @@ export class HostFactsReader {
       return { ok: true, facts }
     } catch (e) {
       return { ok: false, reason: 'unknown', detail: e instanceof Error ? e.message : String(e) }
+    }
+  }
+
+  /**
+   * Every systemd unit the host has loaded or would start at boot, with its
+   * active state and whether it is enabled.
+   *
+   * Asked for when the monitor opens and on refresh, not on the two-second
+   * poll: the poll carries only the running/failed subset and nothing about
+   * enabled state, and a full inventory is a pair of systemctl calls that no
+   * one needs every two seconds on a connection a terminal types over.
+   */
+  async systemdList(cfg: unknown): Promise<SystemdUnitList | { error: string }> {
+    try {
+      const r = await this.deps.exec(cfg, buildSystemdListCommand(), HOST_FACTS_TIMEOUT_MS)
+      if (!r.ok && (r.stdout ?? '') === '') {
+        return { error: r.error ?? 'could not reach the server' }
+      }
+      // Both streams: a shell whose systemctl is older may write the warning
+      // to stderr, and discarding it would lose the marker when systemd is
+      // installed but not PID 1.
+      const merged = (r.stderr ?? '') === '' ? (r.stdout ?? '') : `${r.stdout ?? ''}\n${r.stderr}`
+      return parseSystemdList(merged)
+    } catch (e) {
+      return { error: e instanceof Error ? e.message : String(e) }
+    }
+  }
+
+  /**
+   * One unit's properties and journal tail for the manage dialog. The unit
+   * name is validated in the shared builder before it becomes a command.
+   */
+  async systemdUnitDetail(cfg: unknown, unit: string): Promise<SystemdUnitDetail | { error: string }> {
+    const command = buildSystemdUnitDetailCommand(unit)
+    if (!command) return { error: 'that is not a systemd unit name' }
+    try {
+      const r = await this.deps.exec(cfg, command, HOST_FACTS_TIMEOUT_MS)
+      if (!r.ok && (r.stdout ?? '') === '') {
+        return { error: r.error ?? 'could not reach the server' }
+      }
+      const merged = (r.stderr ?? '') === '' ? (r.stdout ?? '') : `${r.stdout ?? ''}\n${r.stderr}`
+      return parseSystemdUnitDetail(merged, unit)
+    } catch (e) {
+      return { error: e instanceof Error ? e.message : String(e) }
+    }
+  }
+
+  /**
+   * start / stop / restart / reload / enable / disable one unit.
+   *
+   * The checks are shared/serviceAction.ts's, the same ones a job step and the
+   * MCP bridge run: the protected units (ssh/sshd, for interrupting actions)
+   * and the unit-name character set are refused identically here, so the panel
+   * cannot do what no other surface may. `sudo` is only ever what the caller
+   * explicitly asked for (`sudo -n`, never a prompt); a refused unprivileged
+   * try comes back with the detail and the panel offers the root retry as a
+   * second, explicit press — the same rule Docker actions follow.
+   */
+  async systemdAct(
+    cfg: unknown,
+    action: SystemdUnitAction,
+    unit: string,
+    opts: { sudo?: boolean } = {}
+  ): Promise<{ ok: boolean; error?: string; sudoRefused?: boolean; state?: string }> {
+    const check = checkServiceStep(action, unit)
+    if (!check.ok) return { ok: false, error: check.reason }
+    const built = buildSystemdActionCommand(action, unit, { sudo: opts.sudo === true })
+    if (!built) return { ok: false, error: 'invalid systemd unit or action' }
+    try {
+      const r = await this.deps.exec(cfg, built.run, HOST_FACTS_TIMEOUT_MS)
+      if (!r.ok) {
+        const detail = (r.stderr ?? '').split('\n').find((l) => l.trim()) ?? r.error
+        const text = `${detail ?? ''} ${r.stdout ?? ''}`.toLowerCase()
+        const refused = !opts.sudo && /permission denied|access denied|interactive authentication required|a password is required/.test(text)
+        return { ok: false, error: detail ?? 'systemctl failed', ...(refused ? { sudoRefused: true } : {}) }
+      }
+      // Read the state back: systemctl's exit status is the status of asking,
+      // and a unit that started and immediately died still exits 0.
+      const back = await this.deps.exec(cfg, built.readback, 10_000)
+      const lines = (back.stdout ?? '')
+        .split('\n')
+        .map((l) => l.trim())
+        .filter(Boolean)
+      return { ok: true, state: lines[0] ?? '' }
+    } catch (e) {
+      return { ok: false, error: e instanceof Error ? e.message : String(e) }
     }
   }
 }

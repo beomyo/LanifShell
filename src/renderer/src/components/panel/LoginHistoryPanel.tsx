@@ -1,9 +1,9 @@
-import { Fragment, useEffect, useMemo, useState } from 'react'
+import { Fragment, memo, useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { AlertTriangle, ChevronRight, LogIn, Loader2, Search, Trash2, X } from 'lucide-react'
 import { Modal } from '../common/Modal'
 import { toast } from '../../store/toast'
-import { useActiveHost } from './ActiveHostMetrics'
+import { useActiveHostServer } from './ActiveHostMetrics'
 import { sshTargetFor } from '../../lib/ssh'
 import { clsx } from '../../lib/format'
 import { useT } from '../../lib/i18n'
@@ -622,7 +622,7 @@ function AccountRow({ a, t }: { a: AccountLastLogin; t: Translate }): React.JSX.
  * an address); deleting an IP's access records or a single command record hides
  * them in this app only and never rewrites the host's logs or history files.
  */
-export function LoginHistoryPanel({
+function LoginHistoryPanelImpl({
   visible = true,
   nonce = 0
 }: {
@@ -630,7 +630,7 @@ export function LoginHistoryPanel({
   nonce?: number
 }): React.JSX.Element {
   const t = useT()
-  const { server } = useActiveHost()
+  const server = useActiveHostServer()
   const [info, setInfo] = useState<LoginHistoryInfo | { error: string } | null>(null)
   const [loading, setLoading] = useState(false)
   const [tab, setTab] = useState<LoginTab>('logins')
@@ -1300,3 +1300,7 @@ export function LoginHistoryPanel({
     </section>
   )
 }
+
+/** Memoised against the parent's live-sample re-renders: the card is a slow
+ *  inventory, fetched on open and on refresh, not every two seconds. */
+export const LoginHistoryPanel = memo(LoginHistoryPanelImpl)

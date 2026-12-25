@@ -183,7 +183,7 @@ export function metricsToSamples(host: HostMetrics): Record<string, number> {
     // The totals are the test rather than the values, because zero used bytes
     // is a real reading on a fresh tmpfs and zero TOTAL bytes is not a
     // filesystem at all.
-    ...(host.memTotal > 0 ? { memUsed: host.memUsed } : {}),
+    ...(host.memTotal > 0 && host.memAvailable !== null ? { memUsed: host.memUsed } : {}),
     // Same guard as cpu and inodePct, and it matters as much: a stored 0
     // becomes a point on the capacity trend, and a forecast drawn through
     // failed probes slopes towards an emptying disk.

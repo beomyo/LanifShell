@@ -615,12 +615,6 @@ function parse(
     kv[k.trim()] = parseInt(v) * 1024
   }
   const memTotal = kv.MemTotal || 0
-  const memUsed = Math.max(0, memTotal - (kv.MemAvailable || 0))
-  // The columns `free` prints beside `used`, so a reader can see WHICH question
-  // the headline answered. `free` and htop disagree by exactly this much:
-  // htop's bar leaves reclaimable cache out of "used" and free counts it as
-  // available, and without these fields the difference is unattributable.
-  const memAvailable = kv.MemAvailable ?? null
   const memFree = kv.MemFree ?? null
   // Buffers plus page cache plus the reclaimable slab, which is the number
   // `free` puts under buff/cache.
@@ -628,6 +622,21 @@ function parse(
     kv.Buffers === undefined && kv.Cached === undefined && kv.SReclaimable === undefined
       ? null
       : (kv.Buffers ?? 0) + (kv.Cached ?? 0) + (kv.SReclaimable ?? 0)
+  // The columns `free` prints beside `used`, so a reader can see WHICH question
+  // the headline answered. `free` and htop disagree by exactly this much:
+  // htop's bar leaves reclaimable cache out of "used" and free counts it as
+  // available, and without these fields the difference is unattributable.
+  //
+  // MemAvailable is the kernel's own estimate and the preferred source. It
+  // only exists since Linux 3.14, and WSL1's 4.4.0-19041-Microsoft kernel
+  // reports /proc/meminfo without it. Treating its absence as "0 available"
+  // made memUsed equal MemTotal and the monitor read 100% on an idle host.
+  // Fall back to the same arithmetic older `free` used: MemFree plus the
+  // reclaimable cache. Both figures stay null when /proc/meminfo did not name
+  // them, and memPct is null rather than 0% when there is nothing to subtract.
+  const memAvailable = kv.MemAvailable ?? (memFree !== null ? memFree + (memCache ?? 0) : null)
+  const memUsed =
+    memTotal > 0 && memAvailable !== null ? Math.max(0, memTotal - memAvailable) : 0
   // Zero is a real answer here — most VMs have no swap — so these are not null
   // when absent the way memAvailable is. An unreadable /proc/meminfo is already
   // signalled by memTotal being 0.
@@ -749,8 +758,10 @@ function parse(
   const data: HostMetrics = {
     cpu,
     // Same rule, same reason: a MemTotal of zero is /proc/meminfo we could not
-    // read, not a machine with no memory, and 0/0 is not 0%.
-    memPct: memTotal ? (memUsed / memTotal) * 100 : null,
+    // read, not a machine with no memory, and 0/0 is not 0%. memAvailable is
+    // null when neither MemAvailable nor MemFree was present, so there is no
+    // usage figure to report rather than a reassuring 0%.
+    memPct: memTotal > 0 && memAvailable !== null ? (memUsed / memTotal) * 100 : null,
     memUsed,
     memTotal,
     cpuCores,

@@ -227,7 +227,9 @@ export interface HostMetrics {
    * used. htop's Mem bar is a different quantity — it excludes the reclaimable
    * cache that `free` counts as available — so the two differ by roughly the
    * size of the page cache, and a user comparing them has no way to see why
-   * unless the parts are on screen too.
+   * unless the parts are on screen too. Kernels without MemAvailable (WSL1
+   * among them) fall back to MemFree plus the reclaimable cache for both
+   * `memAvailable` and `memUsed`; see parse() in metrics.ts.
    */
   memAvailable: number | null
   memFree: number | null
